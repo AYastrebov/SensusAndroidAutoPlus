@@ -34,11 +34,14 @@ def main(prodigy):
     out = os.path.join(HERE, "qml", "icons")
     os.makedirs(out, exist_ok=True)
 
+    big = {}
+
     def sign(code, colour, size, name):
         mask = Image.new("L", (384, 384), 0)
         ImageDraw.Draw(mask).text((192, 384), chr(int(code, 16)), 255, font, "ms")
         im = Image.new("RGBA", (384, 384), colour + (0,))
         im.putalpha(mask)
+        big[name] = im
         im.resize((size, size), Image.LANCZOS).save(os.path.join(out, name + ".png"))
     for i, s in enumerate(SIGNS): sign(s.split(":")[1], ON, 96, "sign%d" % (i + 1))
     for name, m in (("sign6", False), ("sign7", True)):      # the font's sharp turns look like a change of lanes: a corner with its arrow pointing back
@@ -49,7 +52,13 @@ def main(prodigy):
         d.rectangle([88, 224, 119, 255], 255)
         im = Image.new("RGBA", (384, 384), ON + (0,))
         im.putalpha(ImageOps.mirror(mask) if m else mask)
+        big[name] = im
         im.resize((96, 96), Image.LANCZOS).save(os.path.join(out, name + ".png"))
+    for i in range(len(SIGNS)):                              # for the driver display, in the place of a cover: a full square, as nothing says how it treats what is transparent
+        im = Image.new("RGB", (200, 200), (80, 80, 248))
+        pic = big["sign%d" % (i + 1)].resize((150, 150), Image.LANCZOS)
+        im.paste(pic, (25, 25), pic)
+        im.save(os.path.join(HERE, "assets", "turn%d.png" % (i + 1)), optimize=True)
     for s in PLAIN:
         name, code = s.split(":")
         sign(code, NIGHT, 56, name + "-night"); sign(code, DAY, 56, name + "-day")

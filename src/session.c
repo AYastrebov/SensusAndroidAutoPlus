@@ -60,9 +60,11 @@ static void show_stage(int stage, const char *why)
   else fmt(d, sizeof d, "%s", why);
   ui_link(1, "It did not work", d);
 out:
+  if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
   if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = 0;
+  if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0;
   lock_out(&ui_lk);
 }
 
@@ -71,6 +73,7 @@ static void on_log(void *c, int level, const char *t) { (void)c; log_line(level,
 static u32 on_ms(void *c) { (void)c; return GetTickCount(); }
 static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
+static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
 
 static void on_event(void *c, int e, int a, int b, const char *t)
@@ -92,7 +95,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_MIC: mic_open(a); break;
   case AA_EV_TURN: lock_in(&ui_lk); put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; if (!b) ui.distance[0] = 0; lock_out(&ui_lk); break;
   case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); lock_out(&ui_lk); break;
-  case AA_EV_SONG: lock_in(&ui_lk); if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
+  case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
   }
 }
@@ -155,7 +158,7 @@ __attribute__((noinline)) void touch_stack(int pages)
 /* ---- the connection ---- */
 void session_start(void)
 {
-  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms };
+  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover };
   lock_init(&lk);
   lock_init(&ui_lk);
   core = aa_new(&host, ihu_alloc, ihu_free);
@@ -204,7 +207,7 @@ void session_bye(void) { lock_in(&lk); aa_bye(core); lock_out(&lk); }
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
 void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
-void session_audio_focus(int state, int by_itself) { lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
+void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 void session_driving(int r) { restricted = r; if (!core) return; lock_in(&lk); aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
 void session_night(int n) { at_night = n; if (!core) return; lock_in(&lk); aa_night(core, n); lock_out(&lk); }

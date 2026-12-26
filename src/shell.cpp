@@ -173,6 +173,7 @@ public:
     case 7: g_set.mic = v; break;
     case 8: g_set.wireless = v; break;
     case 9: video_dare(); return;
+    case 11: g_set.display = v; break;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
     default: return;
     }
@@ -323,7 +324,7 @@ private:
   void showSettings()
   {
     told_size = g_set.resolution;
-    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless);
+    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display);
     set("version", APP_VERSION);
   }
 

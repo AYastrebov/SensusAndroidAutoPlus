@@ -42,9 +42,10 @@ Item {
     property int night0: 0
     property int mic: 1
     property int wireless: 1
+    property int display: 2
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
@@ -224,8 +225,8 @@ Item {
 
         // -- settings: they count from the next connection on --
         Column {
-            visible: plane.leaf === 1
-            width: parent.width; spacing: 12
+            objectName: "settings"; visible: plane.leaf === 1
+            width: parent.width; spacing: 8
             Text { text: "Settings"; color: plane.ink; font.pixelSize: 36; font.bold: true }
             Choice { width: parent.width; name: "Connect by"; values: [0, 1]; texts: ["Cable only", "Cable or Wi-Fi"]; now: plane.wireless; what: 8 }
             Choice { width: parent.width; name: "Picture"; hint: "Lower is lighter"; values: [480, 720, 1080]; texts: ["480p", "720p", "1080p"]; now: plane.resolution; what: 3 }
@@ -233,7 +234,8 @@ Item {
             Choice { width: parent.width; name: "Size"; values: [80, 100, 125]; texts: ["Small", "Normal", "Large"]; now: plane.size; what: 5 }
             Choice { width: parent.width; name: "Colours"; values: [0, 1, 2]; texts: ["As the car", "Day", "Night"]; now: plane.night0; what: 6 }
             Choice { width: parent.width; name: "Microphone"; values: [0, 1]; texts: ["Off", "On"]; now: plane.mic; what: 7 }
-            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Changes count from the next connection on: Home, then Try again." }
+            Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "The driver display changes at once, the rest with the next connection: Home, then Try again." }
         }
 
         // -- the last lines of the log --

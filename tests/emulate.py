@@ -7,6 +7,7 @@
 
 Windows CE, Qt, OpenGL ES, the USB driver, the decoder and the car are stand-ins written here from what was read out of the unit's
 files. So this shows that the program does what it should with them, not that the unit behaves like them. Time is made up."""
+import io
 import os
 import random
 import shutil
@@ -14,6 +15,7 @@ import struct
 import sys
 import time
 
+from PIL import Image
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
 from unicorn.arm_const import *
 
@@ -558,6 +560,22 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?SetOffEventCallback@QVICIFStreamCore"): r = 1
     elif n.startswith("?RequestStreamConnection"): t = arg(1); Air.url = bytes(uc.mem_read(u32(t), u32(t + 4))).decode(); Air.urls.append(Air.url); assert (arg(2), arg(3)) == (1, 0); r = 1
     elif n.startswith("?RequestStreamControl"): Air.registered = "" if arg(1) else Air.url; r = 1
+    # the driver display, and the unit's QImage
+    elif n == "?Initialize@QVICIFBuiltInDIM@@QAAXXZ": assert arg(0) == 0x7000F100; Dim.ready = True
+    elif n.startswith("?RequestSetNowPlayingInfo@QVICIFBuiltInDIM"):
+        assert Dim.ready and arg(0) == 0x7000F100, "not begun"
+        s = []
+        for i in range(1, 6): t = arg(i); assert u32(t), "the unit refuses an address of 0"; b = bytes(uc.mem_read(u32(t), u32(t + 4) + 1)); assert b.find(0) == u32(t + 4), b; s.append(b[:-1].decode())
+        r = int(Dim.takes); Dim.asked.append(now)
+        if r: Dim.shown.append((now, s[:4], s[4], open(real(s[4]), "rb").read() if s[4] else b""))
+    elif n == "??0QImage@@QAA@XZ": Dim.image = None; w32(arg(0), 0x51, 0x52, 0x53); r = arg(0)
+    elif n.startswith("?loadFromData@QImage"):
+        try: Dim.image = Image.open(io.BytesIO(bytes(uc.mem_read(arg(1), arg(2))))).convert("RGB"); Dim.points = Dim.image.load(); r = 1
+        except OSError: r = 0
+    elif n == "?width@QImage@@QBAHXZ": r = Dim.image.width
+    elif n == "?height@QImage@@QBAHXZ": r = Dim.image.height
+    elif n.startswith("?pixel@QImage"): c = Dim.points[arg(1), arg(2)]; r = 0xFF000000 | c[0] << 16 | c[1] << 8 | c[2]
+    elif n == "??1QImage@@UAA@XZ": Dim.freed += 1
     # QtVictoriaIF, AppSettingLib
     elif n.startswith("?GetInstance@QVICIF"): r = 0x7000F100
     elif n.startswith("?SetOnEventCallback"): Car.listener = arg(1); r = 1
@@ -573,6 +591,9 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?GetNightMode"): r = Car.night
     elif n.startswith("??0"): r = arg(0)
     uc.reg_write(R[0], r & 0xFFFFFFFF)
+
+
+class Dim: ready, takes, asked, shown, image, points, freed = False, True, [], [], None, None, 0
 
 
 born, asked, wave_done, pending = [], set(), [], []
@@ -951,6 +972,7 @@ def story_3():
     p.message(0, 18, pb((1, 1))); advance(300); check("no sound: the phone is told so", p.last(0, 19) == [(1, 3), (2, 0)])
     for i in range(30): video(p, i)
     advance(500); check("pictures are still acknowledged, so the session lives", p.acks[1] == 32, p.acks)
+    p.message(10, 0x8003, pb((1, "Secret"))); advance(500); check("no driver display: said once, and it goes on", the_log().count("the driver display cannot be reached") == 1 and props["songTitle"] == "Secret")
     t = the_log(); check("every missing piece is in the log", all("%s cannot be loaded" % m in t for m in ("libomxr_core.dll", "QtVictoriaIF.dll", "AppSettingLib.dll", "toolhelp.dll")) and "there is no waveInOpen" in t)
     # a crash
     rec, ctx, info = alloc(80), alloc(80), alloc(8)
@@ -1202,6 +1224,53 @@ def story_14():
     ok = until(lambda: props["resolution"] == 480 and Usb.phone is not p and Usb.connected, 40000); p = Usb.phone; session(p); advance(4000)
     check("a silent processor: 480 is tried, then it is said, and the session lives", ok and "within a second" in the_log() and props["videoBad"] == 1 and props["stage"] == 6, (ok, props["videoBad"], props["stage"], the_log()[-800:]))
     unplug(); advance(3000); check("nothing is left open", not (s.vdp or s.cpm or s.mapped), (s.vdp, s.cpm, s.mapped))
+
+
+def story_15():
+    """the driver display: the song with its cover, the next turn in its place, and the switch"""
+    def cover(kind, w, h, noise=False):
+        im = Image.frombytes("RGB", (w, h), rnd.randbytes(w * h * 3)) if noise else Image.new("RGB", (w, h), (10, 200, 30)); im.paste((250, 20, 40), (0, 0, w // 2, h // 2))
+        b = io.BytesIO(); im.save(b, kind, **({"quality": 95} if kind == "JPEG" else {})); return b.getvalue()
+    song = lambda *a: p.message(10, 0x8003, pb(*((i + 1, x) for i, x in enumerate(a) if x)))
+    last = lambda: Dim.shown[-1][1:3] if Dim.shown else None
+    turn_file = lambda i: open(os.path.join(HERE, "assets", "turn%d.png" % i), "rb").read()
+    start(); place(4); advance(2500); check("without a phone it is not touched", not Dim.ready and not Dim.asked)
+    p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage); advance(1500); check("still nothing without a song", not Dim.asked)
+    song("Secret Söng", "Secret Band", "Secret Album"); advance(1200)
+    check("a song without a cover", Dim.ready and last() == (["Android Auto+", "Secret Band", "Secret Album", "Secret Söng"], ""), last())
+    art = cover("PNG", 256, 256); song("Two", "Secret Band", "Secret Album", art); advance(1200)
+    check("one with a cover: the file the display reads is the phone's", last()[0][3] == "Two" and Dim.shown[-1][3] == art, last()); first = last()[1]
+    art = cover("JPEG", 300, 300); song("Three", "Secret Band", "", art); advance(1200)
+    check("the next has another name", last()[0][2:] == ["", "Three"] and Dim.shown[-1][3] == art and last()[1] != first, last())
+    big = cover("JPEG", 700, 500, True); song("Four", "Secret Band", "", big); advance(1500); im = Image.open(io.BytesIO(Dim.shown[-1][3])).convert("RGB")
+    near = lambda c: all(abs(a - b) < 12 for a, b in zip(c, (250, 20, 40)))
+    check("a cover of %d kB is made smaller" % (len(big) >> 10), len(big) > 153599 and last()[0][3] == "Four" and im.size == (200, 200) and 8 <= len(Dim.shown[-1][3]) < 153600 and Dim.freed == 1, (len(big), im.size))
+    check("the right way up, in the right colours", near(im.getpixel((20, 20))) and near(im.getpixel((90, 90))) and not near(im.getpixel((150, 50))) and not near(im.getpixel((50, 150))))
+    song("Five", "", "", rnd.randbytes(5000)); advance(1200); check("what is no picture is left out", last()[0][3] == "Five" and last()[1] == "" and Dim.freed == 2, last())
+    # guidance
+    song("Six", "Secret Band", "Album", art); advance(1200); n = len(Dim.shown)
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(1500)
+    check("the next turn takes its place", last()[0] == ["350 m", "Main Street", "Secret Band", "Six"] and Dim.shown[-1][3] == turn_file(2), last())
+    check("nobody has to know our folder: the path is a plain one", all(32 < ord(c) < 127 for c in last()[1]) and len(last()[1]) < 125, last()[1])
+    for m in range(340, 240, -5): p.message(9, 0x8005, pb((1, m))); advance(100)
+    advance(1000); at = [t for t, *_ in Dim.shown[n:]]
+    check("a quick countdown is not sent faster than every 0.7 s, and ends right", last()[0][0] == "245 m" and min(b - a for a, b in zip(at, at[1:])) >= 700, at)
+    n = len(Dim.asked); advance(3000); check("what is shown is not sent again", len(Dim.asked) == n)
+    # the switch
+    emit("command(int,int)", 11, 1); advance(1200); check("set to music: the song again, at once", last()[0][3] == "Six" and Dim.shown[-1][3] == art and props["display"] == 1, last())
+    p.message(9, 0x8005, pb((1, 100))); advance(1200); check("and the turns stay away", last()[0][0] == "Android Auto+", last())
+    emit("command(int,int)", 11, 0); advance(1200); n = len(Dim.asked); check("off: cleared", last() == ([""] * 4, "") and "driver_display = 0" in open(os.path.join(DATA, "settings.txt")).read(), last())
+    song("Seven", "Secret Band"); p.message(9, 0x8005, pb((1, 90))); advance(2000); check("and left alone", len(Dim.asked) == n)
+    emit("command(int,int)", 11, 2); advance(1200); check("on again: the turn", last()[0] == ["90 m", "Main Street", "Secret Band", "Seven"], last())
+    p.message(9, 0x8003, pb((1, 2))); advance(1200); check("the way ends: the song", last() == (["Android Auto+", "Secret Band", "", "Seven"], ""), last())
+    # the car
+    p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); advance(500); tell_car(6, 0); advance(1000); n = len(Dim.shown); tell_car(6, 1); advance(1500)
+    check("after another source had the sound, it is told anew", len(Dim.shown) == n + 1 and last()[0][3] == "Seven", (len(Dim.shown) - n, last()))
+    Dim.takes = False; n = len(Dim.asked); song("Eight", "Secret Band"); advance(11000); m = len(Dim.asked) - n; Dim.takes = True; advance(6000)
+    check("refused: tried again now and then", 2 <= m <= 4 and last()[0][3] == "Eight", (m, last()))
+    unplug(); advance(3000); check("without a phone: cleared", last() == ([""] * 4, ""), last())
+    p = new_phone(); plug(p); check("the next phone", session(p)); advance(1500); check("does not begin with the last one's song", last() == ([""] * 4, ""), last())
+    check("no song or street in the log", not [w for w in ("Secret", "Main Street", "Seven") if w in the_log()])
 
 
 started = time.time()

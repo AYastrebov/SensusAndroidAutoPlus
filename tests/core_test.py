@@ -46,8 +46,9 @@ class Host(C.Structure):
     LOG, EVENT = C.CFUNCTYPE(None, C.c_void_p, C.c_int, C.c_char_p), C.CFUNCTYPE(None, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_char_p)
     VIDEO = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32, C.c_uint32, C.c_int)
     AUDIO = C.CFUNCTYPE(None, C.c_void_p, C.c_int, C.POINTER(C.c_ubyte), C.c_uint32)
+    COVER = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32)
     WAKE, MS = C.CFUNCTYPE(None, C.c_void_p), C.CFUNCTYPE(C.c_uint32, C.c_void_p)
-    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS)]
+    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER)]
 
 
 class Config(C.Structure):
@@ -76,14 +77,15 @@ class Unit:
         for n in ("aa_identity", "aa_start", "aa_feed", "aa_next_out", "aa_tick", "aa_bye", "aa_drop", "aa_stage_of", "aa_touch", "aa_key", "aa_video_focus",
                   "aa_video_done", "aa_audio_focus", "aa_driving", "aa_night", "aa_mic"):
             getattr(L, n).argtypes = None
-        self.now, self.lines, self.events, self.video, self.audio = 5000, [], [], [], {0: b"", 1: b"", 2: b""}
+        self.now, self.lines, self.events, self.video, self.audio, self.covers = 5000, [], [], [], {0: b"", 1: b"", 2: b""}, []
 
         def log(_, level, t):
             self.lines.append(t.decode("latin-1"))
             if VERBOSE: print("   %7d %s" % (self.now, self.lines[-1]))
         self.host = Host(None, Host.LOG(log), Host.EVENT(lambda _, e, a, b, t: self.events.append((e, a, b, t.decode("latin-1")))),
                          Host.VIDEO(lambda _, p, n, ts, c: self.video.append((C.string_at(p, n), ts, c))),
-                         Host.AUDIO(lambda _, s, p, n: self.audio.__setitem__(s, self.audio[s] + C.string_at(p, n))), Host.WAKE(lambda _: None), Host.MS(lambda _: self.now))
+                         Host.AUDIO(lambda _, s, p, n: self.audio.__setitem__(s, self.audio[s] + C.string_at(p, n))), Host.WAKE(lambda _: None), Host.MS(lambda _: self.now),
+                         Host.COVER(lambda _, p, n: self.covers.append(C.string_at(p, n) if n else b"")))
         self.s = C.c_void_p(L.aa_new(C.byref(self.host), ALLOC, FREE))
         self.outbuf = C.create_string_buffer(0x4000)
 
@@ -280,7 +282,9 @@ def main():
     check("and the new way", ev() == [(TURN, 3, 1, "Turn right onto High Street"), (DISTANCE, 0, 0, "350 m"), (TURN, 14, 1, "Ring Road")], ev())
     u.events.clear(); p.message(9, 0x8003, pb((1, 2))); talk(u, p); check("the end of the way", ev() == [(TURN, 0, 0, "")], ev())
     u.events.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (2, "Secret Band"), (3, "Album"))); p.message(10, 0x8001, pb((1, 2), (2, "App"), (3, 12))); p.message(10, 0x8001, pb((1, 3))); talk(u, p)
-    check("the song", ev() == [(SONG, 0, 0, "Secret Song"), (SONG, 1, 0, "Secret Band"), (PLAYING, 1, 0, ""), (PLAYING, 0, 0, "")], ev())
+    check("the song", ev() == [(SONG, 0, 0, "Secret Song"), (SONG, 1, 0, "Secret Band"), (SONG, 2, 0, "Album"), (PLAYING, 1, 0, ""), (PLAYING, 0, 0, "")], ev())
+    art = rnd.randbytes(180000); u.covers.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (4, art), (6, 200))); p.message(10, 0x8003, pb((1, "Secret Song"))); talk(u, p)
+    check("and its cover, or that it has none", u.covers == [art, b""], [len(x) for x in u.covers])
     private = ["Secret", "Main Street", "High Street", "Ring Road", "Pixel", "Home", "test phone"]
     check("nothing private is in the log", not [x for x in u.lines if any(w in x for w in private)], [x for x in u.lines if any(w in x for w in private)][:3])
     p.message(12, 0x8001, b"\x08\x01"); p.message(9, 0x8006, rnd.randbytes(50)); p.message(0, 0x77, rnd.randbytes(9)); talk(u, p)

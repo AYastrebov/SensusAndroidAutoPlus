@@ -97,7 +97,10 @@ def leaf(n): tap(10 + 748 * (2 * n + 1) // 6, 56 + 856 - 50); return root.proper
 
 
 check("the bar opens the settings", leaf(1) == 1); shot("2-settings")
-for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Night", (6, 2)), ("Cable only", (8, 0)), ("Off", (7, 0))):
+from PySide6.QtCore import QObject  # noqa: E402
+rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("all of them are above the bar", low <= 56 + 856 - 100, low)
+
+for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Night", (6, 2)), ("Cable only", (8, 0)), ("Off", (7, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2))):
     commands.clear(); at = find(label)
     if at: tap(*at)
     check("the button \"%s\"" % label, commands == [want], (at, commands))

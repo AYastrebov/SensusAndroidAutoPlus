@@ -29,6 +29,15 @@ Its auto-launch has to be off, because the unit closes this app when the car's o
 From 1.0.1-beta on: hold the voice button on the steering wheel for about a second, and the phone's assistant listens, as with the car's own Android Auto. A short press is
 still the car's own voice control.
 
+## The driver display
+From 1.2.0-beta on, the display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
+cover's place: its sign as the picture, and the distance and road as text. It is the turn, not the map. *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
+it changes at once.
+
+The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
+sound, so with the radio on it probably shows the radio. An IHU 3.0 takes the lines but no picture. All of this is read from the unit's software and tested on a
+PC; nobody has seen it in a car yet. In the log, lines with `[dim]` say what was given and whether the car took it.
+
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one that aasdk, OpenAuto and the
 other open head units use (`assets/default-cert.pem` and `default-key.pem`, from [aasdk](https://github.com/opencardev/aasdk) — a widely shared certificate, "not a
@@ -38,7 +47,7 @@ It is shared, so Google could in principle revoke it one day. To use your own in
 folder named `AAProdigy`; the app takes them over and they override the built-in one.
 
 ## Settings from a stick
-`AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `fps` 30/60, `size` 60-180, `wireless` 0/1, `phone_address` (if the phone is not
+`AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `fps` 30/60, `size` 60-180, `wireless` 0/1, `driver_display` 0/1/2, `phone_address` (if the phone is not
 the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1, `take_over` 0/1 (0: never switch the phone over ourselves), `guidance_over_radio` 0/1,
 `pictures_ahead` 1-10, `protocol` 1-7 (version 1.x), `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1
 

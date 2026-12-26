@@ -568,7 +568,10 @@ static void on_playback(aa *s, int id, const u8 *p, u32 n)
   char t[160];
   pbr r;
   if (id == 0x8001) event(s, AA_EV_PLAYING, pb_get(p, n, 1, 0) == 2, 0, 0);
-  if (id == 0x8003) for (int i = 0; i < 2; i++) { t[0] = 0; if (inner(p, n, 1 + i, &r)) copy_text(t, sizeof t, &r); event(s, AA_EV_SONG, i, 0, t); }
+  if (id == 0x8003) {
+    for (int i = 0; i < 3; i++) { t[0] = 0; if (inner(p, n, 1 + i, &r)) copy_text(t, sizeof t, &r); event(s, AA_EV_SONG, i, 0, t); }
+    if (inner(p, n, 4, &r)) s->host.cover(s->host.ctx, r.data, r.len); else s->host.cover(s->host.ctx, 0, 0);
+  }
 }
 
 static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)

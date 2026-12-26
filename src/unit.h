@@ -44,6 +44,7 @@ typedef struct {
   int sample;                                          /* 1: the start of the pictures is kept beside the log, for looking at it on a PC */
   int full_w, full_h;                                  /* the full-screen place, as last seen */
   int wireless;                                        /* 1: look for the phone on Wi-Fi as well */
+  int display;                                         /* the driver display. 0: left alone, 1: the song, 2: the next turn in its place while the phone guides */
   int protocol;                                        /* version 1.x is asked for */
   char bluetooth[20], phone_address[20];
 } settings;
@@ -96,7 +97,7 @@ void session_screen(int ours);                         /* the picture can be see
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
 typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, dark, sign, guiding, playing;
-                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], phone[120]; } ui_state;
+                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120]; } ui_state;
 void session_ui(ui_state *u);
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
@@ -140,6 +141,11 @@ void car_start(void);
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
 void *qvi(const char *name);                           /* a function of QtVictoriaIF.dll */
+
+/* ---- dim.c: the driver display ---- */
+void dim_start(void);
+void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
+void dim_again(void);                                  /* tell the car once more */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

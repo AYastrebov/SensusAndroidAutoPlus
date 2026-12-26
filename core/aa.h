@@ -22,7 +22,7 @@ enum aa_event {
   AA_EV_MIC,                                           /* a: 1 open, 0 close */
   AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, text: what to do, or the street */
   AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m" */
-  AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, text */
+  AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
   AA_EV_PLAYING                                        /* a: 1 it plays, 0 it does not */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
@@ -37,6 +37,7 @@ typedef struct {
   void (*audio)(void *ctx, int stream, const u8 *p, u32 n);
   void (*wake)(void *ctx);                             /* aa_next_out has something */
   u32 (*ms)(void *ctx);
+  void (*cover)(void *ctx, const u8 *p, u32 n);        /* the song's picture as a file, PNG or JPEG; n 0: it has none. After AA_EV_SONG. */
 } aa_host;
 
 typedef struct {

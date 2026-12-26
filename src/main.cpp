@@ -65,6 +65,7 @@ extern "C" int ihu_main(void)
   }
   shell_qml_loaded(shell);
   car_start();
+  dim_start();
   sound_start();
   mic_start();
   wheel_start();
