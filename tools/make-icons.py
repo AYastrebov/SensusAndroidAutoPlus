@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Draws assets/*.png, OpenAuto Prodigy's star on a rounded tile, and qml/icons/*.png, signs from its Material Symbols font (which is
-too large to put on the unit).  python tools/make-icons.py <folder of openauto-prodigy>. Needs pillow."""
+"""Draws the app's icon in all its sizes from tools/icon.png, and with the folder of openauto-prodigy the signs in qml/icons/ and assets/turn*.png
+from its Material Symbols font (which is too large to put on the unit).  python tools/make-icons.py [folder of openauto-prodigy]. Needs pillow."""
 import os
 import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -22,18 +22,18 @@ def fit(pic, canvas, size):
     return im
 
 
-def main(prodigy):
-    star = Image.open(os.path.join(prodigy, "assets", "icons", "prodigy-1024.png")).convert("RGB").getchannel("R").point(lambda v: max(0, min(255, (v - 40) * 255 // 200)))
-    tile = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-    ImageDraw.Draw(tile).rounded_rectangle([0, 0, 1023, 1023], 190, fill=(80, 80, 248, 255))
-    tile.paste((255, 255, 255, 255), (0, 0), star)
+def app_icon():
+    pic = Image.open(os.path.join(HERE, "tools", "icon.png")).convert("RGBA")
     for name, (canvas, size) in SIZES.items():
-        fit(tile, canvas, size).save(os.path.join(HERE, "assets", name + ".png"))
+        fit(pic, canvas, size).save(os.path.join(HERE, "assets", name + ".png"))
+    fit(pic, *SIZES["tile_icon"]).save(os.path.join(HERE, "qml", "icons", "app.png"))      # for the strip above the small view
+
+
+def main(prodigy):
     font = ImageFont.truetype(os.path.join(prodigy, "resources", "fonts", "MaterialSymbolsOutlined.ttf"), 384)
     font.set_variation_by_axes([1, 0, 48, 500])
     out = os.path.join(HERE, "qml", "icons")
     os.makedirs(out, exist_ok=True)
-    fit(tile, *SIZES["tile_icon"]).save(os.path.join(out, "app.png"))      # for the strip above the small view
 
     big = {}
 
@@ -66,4 +66,5 @@ def main(prodigy):
         else: sign(code, ON, 96, name + "-on")
 
 
-main(sys.argv[1])
+app_icon()
+if len(sys.argv) > 1: main(sys.argv[1])

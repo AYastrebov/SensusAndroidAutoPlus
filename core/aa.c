@@ -849,7 +849,7 @@ void aa_tick(aa *s)
     else { s->voice_try++; s->voice_at = now; say(s, AA_INFO, "[aa] the phone does not listen yet: key %d, down and up", k); key(s, k, 1, 0); key(s, k, 0, 0); }
   }
   if (s->stage >= AA_CHANNELS && now - s->pinged > 2000) {
-    if (s->ping_open && now - s->heard > 10000) { set_stage(s, AA_FAILED, "nothing heard from the phone for ten seconds"); return; }
+    if (s->ping_open && now - s->heard > (u32)s->conf.silence) { set_stage(s, AA_FAILED, "nothing heard from the phone any more"); return; }
     u8 b[16]; pbw w;
     pb_init(&w, b, sizeof b);
     pb_u64(&w, 1, (u64)now * 1000);

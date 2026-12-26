@@ -57,6 +57,7 @@ typedef struct {
   int hide_clock;
   int map_dpi;                                         /* 0: no second picture for a driver display is offered. Else AA_MAP_W x AA_MAP_H, of which the middle is used */
   int map_w;                                           /* how much of its width: AA_MAP_H for a square, AA_MAP_LIVE_W for the whole plane of a 12.3-inch display */
+  int silence;                                         /* ms without a word from the phone, nor an answer to a ping, until it is given up */
   char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */
   int protocol;                                        /* 1 to 7: version 1.x is asked for */
   char name[40], version[24];

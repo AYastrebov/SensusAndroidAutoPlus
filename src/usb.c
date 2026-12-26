@@ -105,6 +105,7 @@ static void keep_car_out_start(void)
 typedef struct { int there, at; WORD vendor, product; wchar_t serial[128]; } plugged;
 
 #define HINT "If the car has another USB socket, try that one: often only one of them does Android Auto."
+static volatile int stuck;                             /* the session ended because the phone took nothing any more */
 static wchar_t mute[128];                              /* the serial number of a phone that the driver did not react to */
 
 static int is_mute(const wchar_t *serial) { return mute[0] && !memcmp(serial, mute, sizeof mute); }
@@ -273,7 +274,7 @@ static DWORD writer(void *unused)
         if (told < 12 || took > 500 || !ok) { char h[80]; told++; LOGD("[link] write %u of %d in %u ms, %s, error %u: %s", put, n - at, took, ok ? "ok" : "FAILED", ok ? 0 : e, hex_text(h, sizeof h, b + at, (u32)(n - at), 16)); }
         if (put && put <= (DWORD)(n - at)) { at += (int)put; bad = 0; continue; }
         /* a phone whose Android Auto has not started yet does not take anything: give it time at the start, not later */
-        if (++bad > 3 && GetTickCount() - since > (session_stage() <= AA_VERSION ? 20000u : 4000u)) { session_drop("the phone takes no data"); break; }
+        if (++bad > 3 && GetTickCount() - since > (session_stage() <= AA_VERSION ? 20000u : 4000u)) { stuck = 1; session_drop("the phone takes no data"); break; }
         if (by_air ? gone : !cable()) { session_drop(by_air ? "the Wi-Fi connection has broken" : "the phone was unplugged"); break; }
         if (!by_air) Sleep(50);
       }
@@ -388,9 +389,12 @@ static DWORD reader(void *unused)
       }
       mine = 1; mark = attached; listed = 1;
       ui_link(1, "Phone connected", "");
+      u32 began = GetTickCount();
+      stuck = 0;
       talk();
       int stage = session_stage();
-      failed = stage == AA_FAILED ? failed + 1 : 0;
+      if (GetTickCount() - began > 60000) failed = 0;  /* it went well for long: the next failure is a first one again */
+      failed = stage == AA_FAILED || stuck ? failed + 1 : 0;
       LOG("[usb] kept from the car's own Android Auto so far: %u connections, %u times data", attached, kept);
       if (!cable()) { mine = 0; tries = 0; since = GetTickCount(); looked = since - 500; memset(&before, 0, sizeof before); continue; }     /* what is there now is judged anew */
       if (!crossed) crossings = 0;

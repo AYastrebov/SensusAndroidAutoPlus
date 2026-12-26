@@ -34,7 +34,7 @@ whether the phone listened.
 The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
 cover's place: its sign as the picture, and the turn in words, the distance and the road as text ("Left, 350 m"). With `protocol = 7` in `settings.txt` (see below) the phone
 also tells the lanes at a junction: they are drawn below the sign, those to take in white (easy to read up to about eight; not with *Map on it: Always*, whose map has that place).
-Not tried in a car, nor with a phone that really told lanes. *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
+The lanes are an experiment. *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
 it changes at once.
 
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
@@ -46,7 +46,7 @@ screen with the next connection after it is switched on. Its pictures are decode
 or fewer on a slow unit. Off, the phone is not told of it and nothing of it runs. If the phone draws nothing there, the cover or the sign stays. `map_dpi` in the settings file (120 to 480, usually 240)
 makes things on it larger or smaller. In the log: `[map]`.
 
-**The live map** (*Map on it: Live*, `driver_display_map = 3`): **a test.** It has run in one car, where part of the pictures did not reach the display; from 1.10.0-beta the plane is switched on again every second. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
+**The live map** (*Map on it: Live*, `driver_display_map = 3`): **an experiment, off unless you choose it.** It has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Choose it only if you accept that; the still map (*No route*, *Always*) does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
 map, 640x480, on the plane that the unit's own navigation uses for that display (`src/plane.c`; how it is reached was read in the code of a 3.2). It is still decoded on the processor,
 which gets half of one core at most; how many pictures a second that gives on the unit is not known. Anything unexpected (another kind of display, another size, an OpenGL error) and the small still map is shown
 instead, when no route runs. If the app ends while the live map is starting, it is left alone until *Live* is chosen anew. What to know:

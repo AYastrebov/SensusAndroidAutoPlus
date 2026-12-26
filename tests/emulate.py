@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..30> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..31> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -1664,6 +1664,22 @@ def story_30():
     ahead(8); advance(1500); check("past them: the sign alone", last()[1].endswith("turn3.png"), last())
     ahead(8, lane((5, 1))); advance(1500); p.message(9, 0x8003, pb((1, 2))); advance(1500); p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(1500)
     check("the next way does not begin with old lanes", last()[1].endswith("turn2.png"), last())
+
+
+def story_31():
+    """as in the car on 26 December: the live map chosen again after a crash, and a phone that is silent in the middle of it all"""
+    marker = os.path.join(DATA, "plane.try"); os.makedirs(DATA, exist_ok=True); open(marker, "w").write("1"); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\n")
+    start(); place(4); advance(2500); check("the live map is left alone after a crash", "left alone until" in the_log() and os.path.exists(marker))
+    emit("command(int,int)", 12, 3); advance(300); check("chosen again: also for the next start", not os.path.exists(marker))
+    p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
+    for i in range(30): video(p, i); advance(33)
+    for how in ("hangs", "fails", "hangs"):
+        if how == "hangs": p.silent = True; p.out = b""      # nothing comes; what is sent is taken, and never answered
+        else: Usb.deaf = True
+        n = Usb.accessory_resets; t = now; advance(3000); check("%s, silent for 3 s: waited for" % how, Usb.accessory_resets == n and props["stage"] == 6, props["stage"])
+        ok = until(lambda: Usb.accessory_resets > n, 15000); gone = (now - t) / 1000; Usb.deaf = False
+        ok = ok and until(lambda: Usb.connected and Usb.phone is not p, 15000); p = Usb.phone
+        check("then connected anew by itself, after %.1f s" % gone, ok and gone < 10 and session(p), (gone, props["head"])); advance(62000)
 
 
 started = time.time()

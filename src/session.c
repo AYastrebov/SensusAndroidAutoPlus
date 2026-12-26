@@ -213,6 +213,7 @@ void session_open(int wireless)
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
+  c.silence = wireless ? 10000 : 5000;                 /* seen on the cable: a phone that takes and gives nothing until it is reset */
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
   map_wide = g_set.map == MAP_LIVE;
   c.map_w = map_wide ? AA_MAP_LIVE_W : AA_MAP_H;

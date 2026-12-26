@@ -53,7 +53,7 @@ class Host(C.Structure):
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w silence".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -96,7 +96,7 @@ class Unit:
     stage = property(lambda self: self.L.aa_stage_of(self.s))
 
     def config(self, **k):
-        c = dict(width=1280, height=720, fps=30, margin_w=652, margin_h=0, dpi=134, touch_w=628, touch_h=720, unacked=4, mic=1, protocol=1, name=b"AAProdigy", version=b"0.1")
+        c = dict(width=1280, height=720, fps=30, margin_w=652, margin_h=0, dpi=134, touch_w=628, touch_h=720, unacked=4, mic=1, protocol=1, silence=10000, name=b"AAProdigy", version=b"0.1")
         c.update(k)
         return Config(seed=(C.c_ubyte * 32)(*random.randbytes(32)), **c)
 
