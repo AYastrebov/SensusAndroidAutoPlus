@@ -1,0 +1,1097 @@
+#!/usr/bin/env python3
+"""Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
+
+  python tests/emulate.py <1..9> [-v]     one of the stories below; tests/run.py runs them all at once
+  on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
+  needs: pip install unicorn
+
+Windows CE, Qt, OpenGL ES, the USB driver, the decoder and the car are stand-ins written here from what was read out of the unit's
+files. So this shows that the program does what it should with them, not that the unit behaves like them. Time is made up."""
+import os
+import random
+import shutil
+import struct
+import sys
+import time
+
+from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
+from unicorn.arm_const import *
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "tests"))
+from phone import Phone, one, pb, unpb  # noqa: E402
+
+STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
+VERBOSE = "-v" in sys.argv
+PKG = os.path.join(HERE, "build", "pkg")
+CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
+OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
+CERTS = os.path.join(HERE, "build", "host", "certs")
+UNIT = os.path.join(OUT, "unit")
+APP = "\\HDD3\\Qt\\0x000000da\\app\\"
+DATA = os.path.join(UNIT, "HDD3", "Qt", "0x000000da", "data")
+STUBS, HEAP, HEAP_SIZE, STACKS, STACK, BACK = 0x70000000, 0x20000000, 0x08000000, 0x60000000, 0x100000, 0x700FFF00
+R = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
+NEVER = float("inf")
+rnd = random.Random(int(STORY))
+
+shutil.rmtree(OUT, ignore_errors=True)
+os.makedirs(os.path.dirname(DATA))
+shutil.copytree(PKG, os.path.join(UNIT, "HDD3", "Qt", "0x000000da", "app"))
+if STORY not in "14":                                  # those get the certificate from a stick
+    os.makedirs(DATA)
+    for a, b in (("own.pem", "user-cert.pem"), ("own.key", "user-key.pem")): shutil.copy(os.path.join(HERE, "build", "host", a), os.path.join(DATA, b))
+
+uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+uc.ctl_set_cpu_model({"A9": UC_CPU_ARM_CORTEX_A9, "A15": UC_CPU_ARM_CORTEX_A15}[CPU])
+uc.reg_write(UC_ARM_REG_C1_C0_2, uc.reg_read(UC_ARM_REG_C1_C0_2) | (0xF << 20))
+uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
+u32 = lambda a: struct.unpack("<I", uc.mem_read(a, 4))[0]
+i32 = lambda a: struct.unpack("<i", uc.mem_read(a, 4))[0]
+s32 = lambda v: v - (1 << 32) if v >> 31 else v
+w32 = lambda a, *v: uc.mem_write(a, struct.pack("<%dI" % len(v), *[x & 0xFFFFFFFF for x in v]))
+
+
+def cstr(a):
+    b = b""
+    while b"\0" not in b: b += bytes(uc.mem_read(a + len(b), 16))
+    return b[:b.index(b"\0")].decode("latin-1")
+
+
+def wstr(a, n=None):
+    out = ""
+    while n is None or len(out) < n:
+        c = struct.unpack("<H", uc.mem_read(a + 2 * len(out), 2))[0]
+        if n is None and not c: break
+        out += chr(c)
+    return out
+
+
+wput = lambda a, t: uc.mem_write(a, t.encode("utf-16le") + b"\0\0")
+
+# ---- memory ----
+uc.mem_map(HEAP, HEAP_SIZE)
+uc.mem_map(STUBS, 0x100000)
+uc.mem_map(STACKS, 96 * STACK)
+heap_at, sizes, spare = HEAP, {}, {}
+
+
+def alloc(n):
+    global heap_at
+    n = max(8, (n + 7) & ~7)
+    if spare.get(n):
+        a = spare[n].pop(); uc.mem_write(a, b"\0" * n)
+    else:
+        a, heap_at = heap_at, heap_at + n + 16
+        assert heap_at < HEAP + HEAP_SIZE, "out of memory"
+        uc.mem_write(a + n, b"\xA5" * 16)                # a fence behind each block
+    sizes[a] = n
+    return a
+
+
+def fences():
+    return [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b"\xA5" * 16]
+
+
+# ---- the program ----
+exe = open(os.path.join(PKG, "AAProdigy.exe"), "rb").read()
+pe = struct.unpack_from("<I", exe, 0x3C)[0]
+opt = pe + 24
+entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
+size = (struct.unpack_from("<I", exe, opt + 56)[0] + 0xFFF) & ~0xFFF
+uc.mem_map(base, size)
+for i in range(struct.unpack_from("<H", exe, pe + 6)[0]):
+    vs, va, rs, ro = struct.unpack_from("<4I", exe, opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i + 8)
+    uc.mem_write(base + va, exe[ro:ro + min(rs, vs)])
+names, by_name = [], {}
+
+
+def stub(name):
+    if name not in by_name:
+        by_name[name] = STUBS + 4 * len(names)
+        uc.mem_write(by_name[name], b"\x70\x47\x00\xbf")      # bx lr
+        names.append(name)
+    return by_name[name] | 1
+
+
+o = base + struct.unpack_from("<I", exe, opt + 104)[0]
+while u32(o + 12):
+    ilt, iat, k = base + (u32(o) or u32(o + 16)), base + u32(o + 16), 0
+    while u32(ilt + 4 * k):
+        n = cstr(base + u32(ilt + 4 * k) + 2)
+        w32(iat + 4 * k, alloc(32) if n.startswith("?staticMetaObject") else stub(n))
+        k += 1
+    o += 20
+
+# ---- threads: one runs until it waits ----
+now, stop = 1000.0, None
+threads, current, stacks = [], None, list(range(96))
+
+
+class Thread:
+    def __init__(self, fn, args, name, reserved=0):
+        self.name, self.wake, self.on, self.then, self.reserved = name, now, None, None, reserved or 0x100000
+        self.place = stacks.pop(0)
+        self.low = STACKS + STACK * self.place
+        self.top = self.low + STACK - 64
+        uc.mem_write(self.low, b"\xCD" * (STACK - 64))
+        for r in R: uc.reg_write(r, 0)
+        for r, a in zip(R, args): uc.reg_write(r, a & 0xFFFFFFFF)
+        sp = self.top
+        for i, a in enumerate(args[4:]): w32(sp + 4 * i, a)
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_LR, BACK | 1)
+        uc.reg_write(UC_ARM_REG_PC, fn)
+        self.ctx, self.pc = uc.context_save(), fn
+
+    def used(self):
+        b = bytes(uc.mem_read(self.low, STACK - 64))
+        return len(b) - (len(b) - len(b.lstrip(b"\xCD")))
+
+
+def run(t, result=None):
+    global current, stop
+    current, stop = t, None
+    uc.context_restore(t.ctx)
+    if result is not None: uc.reg_write(R[0], result & 0xFFFFFFFF)
+    try: uc.emu_start(t.pc, BACK)
+    except UcError as e:
+        print("CRASH in", t.name, e, "pc %x lr %x sp %x" % tuple(uc.reg_read(r) for r in (UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_SP)))
+        raise
+    if stop is None:
+        t.wake = NEVER
+        if t in threads: threads.remove(t); stacks.append(t.place)
+        return "ended"
+    t.pc = uc.reg_read(UC_ARM_REG_LR)
+    t.ctx = uc.context_save()
+    return stop
+
+
+def pause(why, until, on=None, then=None):
+    """on: a condition that ends the wait early; then: called at its end, gives what the function returns"""
+    global stop
+    assert not in_call, "the GUI thread waits in " + why
+    stop = why
+    current.wake, current.on, current.then = until, on, then
+    uc.emu_stop()
+
+
+in_call = 0
+
+
+def call(fn, *args):
+    """calls a function of the program on the GUI thread, which waits in exec()"""
+    global in_call, current
+    before, current = current, gui
+    uc.context_restore(gui.ctx)
+    for r, v in zip(R, args): uc.reg_write(r, v & 0xFFFFFFFF)
+    uc.reg_write(UC_ARM_REG_LR, BACK | 1)
+    in_call = 1
+    uc.emu_start(fn, BACK)
+    in_call = 0; current = before
+    return uc.reg_read(R[0])
+
+
+# ---- the stand-ins ----
+files, events, next_handle, locks, last_error = {}, {}, 100, {}, 0
+props, links, timers, full_asked, drawn, updates, tiles = {}, {}, {}, [], {}, 0, []
+layout = (0, 0, 0, 0, 0, 0, 0)
+mutexes = {}
+missing = set()                                        # functions that a GetProcAddress does not find
+gl_calls = {}
+
+
+class Car:
+    sound_free, second_free, mic_free, listener, hu, night = True, False, True, 0, 0, 0
+    log, played, mic_open, mic_add, ends = [], {}, 0, [], {}
+
+
+class Usb:                                             # aoap.dll and the bus, as read
+    phone, connected, there, ident, known, registered = None, False, False, None, [], None
+    # as in the car: a phone nobody wants is DUM0:; the driver's named events wake one listener; the car's own app begins when it hears of a phone
+    events, stock_on, stock_first, stolen, place = {}, False, 0, 0, 0
+    # and: it empties the driver's list of phones when one goes that it has not reset itself (seen in the car's log of 26 December), and lets go of a phone
+    # whose switch-over it was told of, but which it then does not get
+    enum_at, delete_at, disable_at, deleted, results, known_first = 0, 0, 0, 0, [], 0
+    timeout, size, resets, accessory_resets, stock = 60000, 0x4000, 0, 0, False
+    refuses, deaf, back_at = False, False, 0
+
+
+class Air:                                             # the Wi-Fi network: what the phone's address answers
+    gateway, server, phone, open, tried, blocked, silent = "", False, None, False, 0, False, False
+    rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
+
+
+class Decoder:
+    comp, cb, state, ports, buffers, inputs, free_out, log, broken, pictures = 0, 0, 1, {}, {0: [], 1: []}, [], [], [], 0, 0
+
+
+def real(path): return os.path.join(UNIT, *[p for p in path.split("\\") if p])
+def arg(i): return uc.reg_read(R[i]) if i < 4 else u32(uc.reg_read(UC_ARM_REG_SP) + 4 * (i - 4))
+
+
+def handle(v):
+    global next_handle
+    next_handle += 4
+    files[next_handle] = v
+    return next_handle
+
+
+def variant(a):
+    kind, v = u32(a), u32(a + 4)
+    return s32(v) if kind == 1 else wstr(u32(v))
+
+
+def later(fn, *args):                                  # on a thread of its own, made when nothing else runs
+    pending.append((fn, args))
+
+
+def find_data(a, path, name):
+    st = os.stat(os.path.join(path, name))
+    d = os.path.isdir(os.path.join(path, name))
+    uc.mem_write(a, b"\0" * 560)
+    w32(a, 0x10 if d else 0x80); w32(a + 28, 0, st.st_size)
+    wput(a + FIND_NAME, name)
+
+
+FIND_NAME = 40                                         # Windows CE has dwOID in front of the name
+
+
+def picture(n, w, h, row, rows):
+    """what the decoder makes of the n-th picture: every point tells where it is"""
+    y = bytearray(row * rows)
+    line = bytes((x * 3 + 7 * n) & 255 for x in range(row))
+    for i in range(h): y[i * row:(i + 1) * row] = line[i % 64:] + line[:i % 64]
+    uv = bytearray(row * rows // 2)
+    pair = bytes((x * 5 + n) & 255 for x in range(row))
+    for i in range(h // 2): uv[i * row:(i + 1) * row] = pair[2 * (i % 32):] + pair[:2 * (i % 32)]
+    return bytes(y), bytes(uv)
+
+
+def omx_state(new):
+    Decoder.state = new
+    Decoder.log.append(("state", new))
+    later(u32(Decoder.cb), Decoder.comp, 0, 0, 0, new, 0)
+
+
+def on_call(_uc, at, _size, _):
+    global updates, last_error
+    n = names[(at - STUBS) // 4]
+    r = 0
+    if n == "EnterCriticalSection":
+        o = locks.get(arg(0))
+        assert o is None or o[0] is current, "%s waits for a lock that %s holds while it sleeps" % (current.name, o[0].name)
+        locks[arg(0)] = (current, (o[1] if o else 0) + 1)
+        return
+    if n == "LeaveCriticalSection":
+        o = locks[arg(0)]
+        assert o[0] is current
+        locks[arg(0)] = (current, o[1] - 1) if o[1] > 1 else None
+        return
+    if n == "GetTickCount": r = int(now)
+    elif n == "LocalAlloc": r = alloc(arg(1))
+    elif n == "LocalFree": spare.setdefault(sizes.pop(arg(0)), []).append(arg(0))
+    elif n == "memcpy": uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
+    elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
+    elif n == "CreateEventW":
+        r = handle(None); events[r] = bool(arg(2)); last_error = 0
+        if arg(3): Usb.events[wstr(arg(3))] = r; last_error = 183; assert wstr(arg(3)) in ("AOA_DEVICEATTACH_EVENT", "AOA_DATA_RECV_EVENT", "AOA_AOAPCMD_COMPLETE_EVENT"), "the car's app needs to hear this one"
+    elif n == "WaitForMultipleObjects":
+        hs = [u32(arg(1) + 4 * i) for i in range(arg(0))]; assert not arg(2) and arg(3) == 0xFFFFFFFF
+
+        def which():
+            for i, h in enumerate(hs):
+                if events[h]: events[h] = False; return i
+        return pause("Wait", NEVER, lambda: any(events[h] for h in hs), which)
+    elif n == "EventModify": events[arg(0)] = arg(1) == 3; r = 1; assert arg(1) in (2, 3)
+    elif n == "WaitForSingleObject":
+        e, ms = arg(0), arg(1)
+        if e in mutexes: assert mutexes[e] is None, "a mutex is held while its thread sleeps"; mutexes[e] = current; uc.reg_write(R[0], 0); return
+
+        def end():
+            if events[e]: events[e] = False; return 0
+            return 258
+        return pause("Wait", NEVER if ms == 0xFFFFFFFF else now + ms, lambda: events[e], end)
+    elif n == "InitializeCriticalSection": pass
+    elif n == "CeGenRandom": uc.mem_write(arg(1), rnd.randbytes(arg(0))); r = 1
+    elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 9, 5, 7, 0))
+    elif n == "CreateMutexW": assert not arg(2); r = handle("mutex"); mutexes[r] = None
+    elif n == "ReleaseMutex": assert mutexes[arg(0)] is current; mutexes[arg(0)] = None; r = 1
+    elif n == "MoveFileW":
+        a, b = real(wstr(arg(0))), real(wstr(arg(1)))
+        if os.path.exists(a) and not os.path.exists(b): os.rename(a, b); r = 1
+    elif n == "GetLocalTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 0, 25, 12, 30, 15, 0))
+    elif n == "GetLastError": r = last_error
+    elif n == "SetLastError": last_error = arg(0)
+    elif n == "GlobalMemoryStatus": w32(arg(0), 32, 40, 512 << 20, 300 << 20, 0, 0, 1 << 30, 900 << 20)
+    elif n == "GetDiskFreeSpaceExW": w32(arg(1), 1 << 30, 0); r = 1
+    elif n == "GetModuleFileNameW": wput(arg(1), APP + "AAProdigy.exe"); r = len(APP) + 14
+    elif n == "MultiByteToWideChar":
+        t = cstr(arg(2)).encode("latin-1").decode("utf-8", "replace"); assert len(t) < arg(5); wput(arg(4), t); r = len(t) + 1
+    # files
+    elif n == "CreateFileW":
+        name, w, how = wstr(arg(0)), arg(1) & 0x40000000, arg(4)
+        if name == "AOA1:": r = handle("aoa") if not missing & {"AOA1:"} else 0xFFFFFFFF; last_error = 2 if r == 0xFFFFFFFF else 0
+        elif name.startswith("DUM"):
+            there = name == "DUM%d:" % Usb.place and Usb.there and not Usb.connected and not Usb.back_at and not Usb.enum_at
+            r = handle("dum") if there else 0xFFFFFFFF; last_error = 0 if there else 55
+        else:
+            p = real(name)
+            try: r = handle(open(p, "rb" if not w else "r+b" if how == 4 and os.path.exists(p) else "w+b"))
+            except OSError: r, last_error = 0xFFFFFFFF, 2
+    elif n == "ReadFile":
+        f = files[arg(0)]
+        if f == "aoa": return aoa_read()
+        d = f.read(arg(2)); uc.mem_write(arg(1), d); w32(arg(3), len(d)); r = 1
+    elif n == "WriteFile":
+        f, d = files[arg(0)], bytes(uc.mem_read(arg(1), arg(2)))
+        if f == "aoa":
+            assert len(d) <= 0x4000, "too much for the driver"
+            if Usb.connected and not Usb.deaf: Usb.phone.feed(d); w32(arg(3), len(d)); r = 1
+            else: w32(arg(3), 0); last_error = 1167
+        else: f.write(d); w32(arg(3), len(d)); r = 1
+    elif n == "SetFilePointer": files[arg(0)].seek(s32(arg(1)), arg(3)); r = files[arg(0)].tell()
+    elif n == "GetFileSize": files[arg(0)].flush() if files[arg(0)].writable() else 0; r = os.fstat(files[arg(0)].fileno()).st_size
+    elif n == "FlushFileBuffers": files[arg(0)].flush(); r = 1
+    elif n == "CloseHandle":
+        f = files.pop(arg(0), None); r = 1
+        if hasattr(f, "close"): f.close()
+    elif n == "DeleteFileW":
+        try: os.remove(real(wstr(arg(0)))); r = 1
+        except OSError: pass
+    elif n == "CreateDirectoryW":
+        try: os.mkdir(real(wstr(arg(0)))); r = 1
+        except OSError: pass
+    elif n == "GetFileAttributesW":
+        p = real(wstr(arg(0))); r = 0xFFFFFFFF if not os.path.exists(p) else 0x10 if os.path.isdir(p) else 0x80
+    elif n == "FindFirstFileW":
+        d, _, pat = wstr(arg(0)).rpartition("\\")
+        d = real(d); pat = pat.rstrip("*").lower()
+        got = sorted(f for f in os.listdir(d) if f.lower().startswith(pat)) if os.path.isdir(d) else []
+        if not got: r = 0xFFFFFFFF
+        else: find_data(arg(1), d, got[0]); r = handle([d, got[1:]])
+    elif n == "FindNextFileW":
+        d, rest = files[arg(0)]
+        if rest: find_data(arg(1), d, rest.pop(0)); r = 1
+    elif n == "FindClose": files.pop(arg(0)); r = 1
+    elif n == "wsprintfW":
+        f, k, out, i = wstr(arg(1)), 2, "", 0
+        while i < len(f):
+            if f[i] != "%": out += f[i]; i += 1; continue
+            j = i + 1
+            while f[j] in "0123456789": j += 1
+            out += wstr(arg(k)) if f[j] == "s" else ("%" + f[i + 1:j + 1]) % arg(k); k += 1; i = j + 1
+        wput(arg(0), out); r = len(out)
+    elif n == "CreateThread":
+        t = Thread(arg(2), (arg(3),), "thread %d" % len(threads), arg(1)) if False else None
+        born.append((arg(2), arg(3), arg(1), current)); w32(arg(5), 0x500 + len(born)); r = handle(None); born[-1] += (r,)
+    elif n == "CeSetThreadPriority": r = 1
+    elif n == "AddVectoredExceptionHandler": Car.crash = arg(1); r = 1
+    elif n == "LoadLibraryW": name = wstr(arg(0)); r = 0 if name in missing else handle(name); last_error = 126 if not r else 0
+    elif n == "GetProcAddressW":
+        name = wstr(arg(1)); r = 0 if name in missing else stub(name); asked.add((files.get(arg(0)), name))
+    elif n in ("CreateToolhelp32Snapshot",): r = handle([arg(0)])
+    elif n in ("Process32First", "Process32Next", "Module32First", "Module32Next"):
+        s = files[arg(0)]
+        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else [])) if n[0] == "P" else ["AAProdigy.exe", "Qt5Core.dll"]
+        i = 0 if n.endswith("First") else s[1]
+        s[1:] = [i + 1]
+        if i < len(have):
+            a = arg(1); assert u32(a) == (564 if n[0] == "P" else 1076), u32(a); wput(a + (36 if n[0] == "P" else 32), have[i]); r = 1
+    # the driver
+    elif n == "DeviceIoControl": r = aoa_control(*[arg(i) for i in range(7)])
+    elif n in ("FindFirstDevice", "FindNextDevice"):
+        a = arg(2) if n == "FindFirstDevice" else arg(1); assert u32(a) == 1584
+        names_ = ["AOA1:", "DSK1:", "WAV1:"]; Usb.listed = 0 if n == "FindFirstDevice" else Usb.listed + 1
+        if Usb.listed < 3: wput(a + 12, names_[Usb.listed]); r = handle([None, 0]) if n == "FindFirstDevice" else 1
+        else: r = 0
+    elif n.startswith("?GetCurrentEvent@NUsbBasicSystem"):
+        if Usb.event:
+            a, (there, vid, pid, serial, h) = arg(1), Usb.event
+            uc.mem_write(a, b"\0" * 0x338); w32(a + 0x1C, there); uc.mem_write(a + 0x22, struct.pack("<HH", vid, pid)); wput(a + 0x232, serial); w32(a + 0x334, h); r = 1
+    elif n.startswith("?DisableDevice@NUsbBasicSystem"):
+        assert arg(1) == Usb.handle and arg(2) == 1
+        Usb.resets += 1; r = 1; bus_reset()
+    # the network
+    elif n in ("WSAStartup", "ioctlsocket", "setsockopt"): pass
+    elif n == "WSAGetLastError": r = Air.error
+    elif n == "socket": r = 0x900
+    elif n == "closesocket": Air.open = False
+    elif n == "GetAdaptersInfo":
+        a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
+        for at_, ip, gw in ((a, "169.254.1.2", "0.0.0.0"), (a + 0x280, "192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")):
+            uc.mem_write(at_ + 0x10C, b"WLAN1"); uc.mem_write(at_ + 0x1B0, ip.encode()); uc.mem_write(at_ + 0x1D8, gw.encode()); w32(at_ + 0x1A0, 71)
+    elif n == "connect":
+        fam, port, *ip = struct.unpack(">HH4B", uc.mem_read(arg(1), 8)); Air.tried += 1; assert fam == 0x200 and port == 5277
+        Air.ok = ".".join(map(str, ip)) == Air.gateway and Air.server
+        need = Air.wants is None or Air.registered == Air.wants
+        Air.ok = Air.ok and need and Air.rule and not Air.blocked
+        r = 0xFFFFFFFF; Air.error = 10035 if need and Air.rule and not Air.blocked else 10013
+        if Air.ok: Air.phone, Air.open = new_phone(), True
+    elif n == "getsockopt": w32(arg(3), 0 if Air.ok else 10061)
+    elif n == "select":
+        rd, wr, bad, tv = arg(1), arg(2), arg(3), arg(4)
+
+        def end():
+            if wr and Air.ok: w32(bad, 0); return 1
+            if wr: w32(wr, 0); return 1
+            if not Air.open or Air.phone.out: w32(bad, 0); return 1
+            return 0
+        return pause("select", now + u32(tv) * 1000 + u32(tv + 4) // 1000, lambda: wr or not Air.open or Air.phone.out, end)
+    elif n == "recv":
+        if not Air.open: r = 0
+        else: k = min(arg(2), len(Air.phone.out), rnd.randint(1, 20000)); d, Air.phone.out = Air.phone.out[:k], Air.phone.out[k:]; uc.mem_write(arg(1), d); r = k
+    elif n == "send":
+        if not Air.open: r, Air.error = 0xFFFFFFFF, 10054
+        else: k = min(arg(2), rnd.randint(1, 9000)); Air.silent or Air.phone.feed(bytes(uc.mem_read(arg(1), k))); r = k
+    # the decoder
+    elif n in ("OMX_Init", "OMX_Deinit", "OMXR_SetLogMode"): pass
+    elif n == "OMX_FreeHandle": Decoder.log.append(("freed", Decoder.state, sum(len(b) for b in Decoder.buffers.values())))
+    elif n == "OMX_GetHandle":
+        assert cstr(arg(1)) == "OMX.RENESAS.VIDEO.DECODER.H264"
+        c = Decoder.comp = alloc(0x80); Decoder.cb = arg(3); Decoder.state = 1; Decoder.inputs = []; Decoder.free_out = []; Decoder.buffers = {0: [], 1: []}
+        Decoder.ports = {0: [0x60, 0, 0, 0, 4, 2, 0x80000] + [0] * 17, 1: [0x60, 0, 1, 1, 6, 4, 1 << 20] + [0] * 17}
+        for off, f in ((0x14, "omx.command"), (0x18, "omx.get"), (0x1C, "omx.set"), (0x38, "omx.allocate"), (0x3C, "omx.free"), (0x40, "omx.empty"), (0x44, "omx.fill")): w32(c + off, stub(f))
+        w32(arg(0), c)
+        if Decoder.broken: r = 0x80001000
+    elif n == "omx.command": assert arg(1) == 0; omx_state(arg(2)) if arg(2) != 2 or Decoder.state == 3 else setattr(Decoder, "want_idle", True)
+    elif n in ("omx.get", "omx.set"):
+        what, a = arg(1), arg(2)
+        if what == 0x01000004: assert u32(a) == 16; w32(a + 8, 2, 0)
+        elif what == 0x02000001:
+            assert u32(a) == 0x60
+            p = Decoder.ports[u32(a + 8)]
+            if n == "omx.get": w32(a, *p)
+            else:
+                p[:] = struct.unpack("<24I", uc.mem_read(a, 96))
+                if p[2]: p[6] = p[14] * p[15] * 3 // 2
+        elif what == 0x7F005000 and n == "omx.set": assert u32(a + 12) == 0
+    elif n == "omx.allocate":
+        port, room = arg(2), arg(4)
+        b = alloc(0x4C); data = alloc(room); w32(b, 0x4C, 0, data, room); w32(arg(1), b); Decoder.buffers[port].append(b)
+        if sum(len(x) for x in Decoder.buffers.values()) == 10 and getattr(Decoder, "want_idle", False): Decoder.want_idle = False; omx_state(2)
+    elif n == "omx.free":
+        assert Decoder.state == 1, "buffers freed in state %d" % Decoder.state
+        b = arg(2); Decoder.buffers[arg(1)].remove(b)
+        spare.setdefault(sizes.pop(u32(b + 8)), []).append(u32(b + 8)); spare.setdefault(sizes.pop(b), []).append(b)
+    elif n == "omx.fill": assert u32(arg(1) + 0x10) == 0; Decoder.free_out.append(arg(1)); decode()
+    elif n == "omx.empty":
+        b = arg(1); assert Decoder.state == 3
+        Decoder.inputs.append((bytes(uc.mem_read(u32(b + 8), u32(b + 0x10))), u32(b + 0x38) | u32(b + 0x3C) << 32, u32(b + 0x40), b)); decode()
+    # Qt
+    elif n == "?fromWCharArray@QString@@SA?AV1@PBGH@Z":
+        t = wstr(arg(1), arg(2)); a = alloc(2 * len(t) + 2); wput(a, t); w32(arg(0), a); r = arg(0)
+    elif n.startswith("?utf16@"): r = u32(arg(0))
+    elif n.startswith("?qInstallMessageHandler"): Car.qt_handler = arg(0)
+    elif n.startswith("?fromLocalFile"): w32(arg(0), u32(arg(1))); r = arg(0)
+    elif n.startswith("?setSource"): props["source"] = wstr(u32(arg(1)))
+    elif n == "??0QVariant@@QAA@H@Z": w32(arg(0), 1, arg(1)); r = arg(0)
+    elif n == "??0QVariant@@QAA@ABVQString@@@Z": s = alloc(4); w32(s, u32(arg(1))); w32(arg(0), 2, s); r = arg(0)
+    elif n.startswith("?setProperty"): props[cstr(arg(1))] = variant(arg(2)); r = 1
+    elif n.startswith("?rootObject"): r = 0x7000F000
+    elif n.startswith("?connect@"): links[cstr(arg(2))[1:]] = (arg(3), cstr(arg(4))[1:], arg(5)); w32(arg(0), 1); r = arg(0)
+    elif n.startswith("?startTimer"): timers[len(timers) + 1] = [arg(1), now + arg(1), arg(0)]; r = len(timers)
+    elif n.startswith("?killTimer"): timers[arg(1)][1] = NEVER
+    elif n.startswith("?timerId"): r = u32(arg(0))
+    elif n.startswith("?update@"): updates += 1
+    elif n.startswith("?exec@"): return pause("exec", NEVER)
+    elif n == "?getWidgetAttribute@QIVIBuiltInSystemUI@@QBA?AUSystemUI_LayoutInfo@@XZ": w32(arg(1), *layout); r = arg(1)
+    elif n.startswith("?requestFullScreenView"): full_asked.append(now)
+    elif n.startswith("?requestGetStartUp"): w32(arg(1), 0, 0, 0, 0); r = arg(1)
+    elif n.startswith("?registerApp"): tiles.append(wstr(u32(arg(1))))
+    elif n.startswith("?type@QEvent"): r = u32(arg(0))
+    elif n.startswith("?key@QKeyEvent"): r = u32(arg(0) + 4)
+    # OpenGL ES
+    elif n.startswith("gl"):
+        gl_calls[n] = gl_calls.get(n, 0) + 1
+        if n in ("glGetShaderiv", "glGetProgramiv"): w32(arg(2), 1)
+        elif n == "glGetIntegerv": w32(arg(1), *((0, 0, 768, 1024) if arg(0) == 0x0BA2 else (4,) if arg(0) == 0x0CF5 else (7,)))
+        elif n == "glGetVertexAttribiv": w32(arg(2), 0)
+        elif n in ("glCreateShader", "glCreateProgram"): r = 5
+        elif n == "glGenTextures": w32(arg(1), 11, 12)
+        elif n == "glBindTexture": drawn["bound"] = arg(1)
+        elif n == "glTexImage2D": drawn[drawn["bound"]] = (arg(3), arg(4), arg(6), bytes(uc.mem_read(arg(8), arg(3) * arg(4) * (2 if arg(6) == 0x190A else 1))))
+        elif n == "glTexSubImage2D": drawn[drawn["bound"]] = (arg(4), arg(5), arg(6), bytes(uc.mem_read(arg(8), arg(4) * arg(5) * (2 if arg(6) == 0x190A else 1))))
+        elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
+        elif n == "glDrawArrays": drawn["at"] = drawn["last"]
+    # sound: played at the speed of the clock
+    elif n == "waveOutOpen": w32(arg(0), 77); f = struct.unpack("<HHI", uc.mem_read(arg(2), 8)); Car.rate, Car.out = f[2], arg(1); Car.log.append(("open", arg(1), f[2])); Car.played.setdefault(arg(1), bytearray())
+    elif n in ("waveOutPrepareHeader", "waveInPrepareHeader", "waveOutUnprepareHeader", "waveInUnprepareHeader", "waveInStart", "waveInReset"): pass
+    elif n == "waveOutReset": wave_done.clear()
+    elif n == "waveOutWrite":
+        a, length = u32(arg(1)), u32(arg(1) + 4)
+        Car.played[Car.out] += bytes(uc.mem_read(a, length))
+        Car.ends[0] = max(Car.ends.get(0, 0), now) + length / 4 / Car.rate * 1000
+        wave_done.append((Car.ends[0], arg(1)))
+    elif n == "waveOutClose": Car.log.append(("close",))
+    elif n == "waveInOpen": w32(arg(0), 78); Car.mic_open = 1; Car.log.append(("mic", arg(1))); Car.mic_at = now
+    elif n == "waveInClose": Car.mic_open = 0; Car.mic_add.clear()
+    elif n == "waveInAddBuffer": Car.mic_add.append(arg(1))
+    # the firewall, and the unit's network framework
+    elif n == "FwpmEngineOpen0": assert u32(arg(3) + 24) == 1, "not a dynamic session"; w32(arg(4), 0x6000)
+    elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
+    elif n == "FwpmFilterAdd0":
+        a, c = arg(1), u32(arg(1) + 84)
+        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 5277), "the rule"
+        Air.rule = True; w32(arg(3), 9, 0)
+    elif n == "?GetInstance@QVICIFStreamCore@@SAPAV1@XZ": r = 0x7000F200
+    elif n.startswith("?SetOnEventCallback@QVICIFStreamCore"): assert current is gui; Air.cb = arg(1); r = 1
+    elif n.startswith("?SetOffEventCallback@QVICIFStreamCore"): r = 1
+    elif n.startswith("?RequestStreamConnection"): t = arg(1); Air.url = bytes(uc.mem_read(u32(t), u32(t + 4))).decode(); Air.urls.append(Air.url); assert (arg(2), arg(3)) == (1, 0); r = 1
+    elif n.startswith("?RequestStreamControl"): Air.registered = "" if arg(1) else Air.url; r = 1
+    # QtVictoriaIF, AppSettingLib
+    elif n.startswith("?GetInstance@QVICIF"): r = 0x7000F100
+    elif n.startswith("?SetOnEventCallback"): Car.listener = arg(1); r = 1
+    elif n.startswith("?AddEventCallback@QVICIFHUInfo"): Car.hu = arg(1); r = 1
+    elif n.startswith(("?RequestAudioOutputE", "?RequestAudioOutputI", "?RequestAudioInputE")):       # it asks the listener, on the same thread, before it returns
+        slot, yes = (4, Car.sound_free) if "OutputE" in n else (1, Car.second_free) if "OutputI" in n else (10, Car.mic_free)
+        uc.reg_write(R[0], Car.listener); uc.reg_write(R[1], int(yes)); uc.reg_write(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
+        return
+    elif n.startswith("?ReleaseAudio"): Car.log.append(("gives", n[13:25])); r = 1
+    elif n.startswith("?GetWaveDeviceId"): w32(arg(2), 5 if arg(1) == 4 else 20 + arg(1)); r = 1
+    elif n.startswith("?RequestSetMuteStatus"): Car.log.append(("mute", arg(1))); r = 1
+    elif n.startswith("?ReportStoppedOut"): Car.log.append(("stopped",)); r = 1
+    elif n.startswith("?GetNightMode"): r = Car.night
+    elif n.startswith("??0"): r = arg(0)
+    uc.reg_write(R[0], r & 0xFFFFFFFF)
+
+
+born, asked, wave_done, pending = [], set(), [], []
+uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
+
+
+# ---- the decoder ----
+def decode():
+    while Decoder.inputs and Decoder.free_out:
+        parts, end = [], False
+        for i, (d, ts, flags, b) in enumerate(Decoder.inputs):
+            parts.append(d)
+            if flags & 0x10: end = True; break
+        if not end: return
+        done, Decoder.inputs = Decoder.inputs[:i + 1], Decoder.inputs[i + 1:]
+        for *_, b in done: later(u32(Decoder.cb + 4), Decoder.comp, 0, b)
+        Decoder.log.append(("picture", b"".join(parts), done[0][1]))
+        b, p = Decoder.free_out.pop(0), Decoder.ports[1]
+        y, uv = picture(Decoder.pictures, p[12], p[13], p[14], p[15])
+        Decoder.pictures += 1
+        uc.mem_write(u32(b + 8), y + uv); w32(b + 0x10, len(y + uv)); w32(b + 0x40, 0x10)
+        later(u32(Decoder.cb + 8), Decoder.comp, 0, b)
+
+
+# ---- the cable ----
+def aoa_read():
+    buf, n, got = arg(1), arg(2), arg(3)
+    if not Usb.connected:
+        global last_error
+        last_error = 0; w32(got, 0); return pause("read", now + max(1, Usb.timeout), lambda: False, lambda: 0)
+
+    def end():
+        global last_error
+        d = b""
+        if Usb.stock_on and Usb.phone.out: k = min(8, len(Usb.phone.out)); Usb.phone.out = Usb.phone.out[k:]; Usb.stolen += k      # the car's app was quicker
+        elif "AOA_DATA_RECV_EVENT" in Usb.events and Usb.phone.out: events[Usb.events["AOA_DATA_RECV_EVENT"]] = True
+        if Usb.connected and not Usb.deaf: k = min(n, 16384, rnd.randint(1, 16384)); d, Usb.phone.out = Usb.phone.out[:k], Usb.phone.out[k:]
+        uc.mem_write(buf, d); w32(got, len(d)); last_error = 0
+        return int(bool(d))                            # nothing within the time: failed, with error 0
+    assert Usb.size == 1, "it would wait for %d bytes" % Usb.size
+    pause("read", now + Usb.timeout, lambda: not Usb.connected or (Usb.phone.out and not Usb.deaf), end)
+
+
+def known_phone(serial="R58M12345", vid=0x04E8):
+    return struct.pack("<IHHHH", 0x100, 0x11, vid, 0, 0x409).ljust(0x20C, b"\0") + serial.encode("utf-16le").ljust(256, b"\0")
+
+
+def listed(): return any(k[6:8] == struct.pack("<H", Usb.ident[0]) and k[0x20C:].decode("utf-16le").split("\0")[0] == Usb.ident[2] for k in Usb.known)
+
+
+def bus_reset():
+    """the phone is away for a moment; the car's app sees one go that it did not reset"""
+    Usb.enum_at = now + 350
+    if Usb.stock: Usb.delete_at = now + 60
+
+
+def usb_time():
+    if Usb.delete_at and now >= Usb.delete_at: Usb.delete_at = 0; Usb.deleted += bool(Usb.known); Usb.known = []
+    if Usb.enum_at and now >= Usb.enum_at:
+        Usb.enum_at = 0
+        if Usb.there and listed() and not Usb.refuses:       # the driver takes it and asks it to become an accessory
+            Usb.back_at = now + 1150; Usb.results.append(0); h = Usb.events.get("AOA_AOAPCMD_COMPLETE_EVENT")
+            if h: events[h] = True
+            elif Usb.stock: Usb.disable_at = now + 10000
+        elif Usb.there and Usb.stock: Usb.delete_at = now + 60
+    if Usb.disable_at and now >= Usb.disable_at:
+        Usb.disable_at = 0; Usb.known = []
+        if Usb.connected: Usb.connected = False; Usb.enum_at = now + 350
+
+
+def attach():
+    """the driver has a phone in accessory mode, and sets its event: this app hears it if it listens, else the car's own"""
+    Usb.connected = Usb.there
+    if not Usb.there: return
+    h = Usb.events.get("AOA_DEVICEATTACH_EVENT")
+    if Usb.stock_first or not h: Usb.stock_first = max(0, Usb.stock_first - 1); Usb.stock_on = Usb.stock
+    else: events[h] = True
+
+
+def aoa_control(_h, code, inp, _n, out, out_n, got):
+    global last_error
+    if files[_h] == "dum":
+        if code == 0x0022200C:
+            assert out_n == 0x352; vid, pid, serial = Usb.ident; b = bytearray(0x352); b[0x42:0x46] = struct.pack("<HH", vid, pid); b[0x4C] = 1
+            b[0x252:0x252 + 2 * len(serial)] = serial.encode("utf-16le"); uc.mem_write(out, bytes(b)); w32(got, 0x352)
+        elif code == 0x00222008: assert u32(inp) == 1 and _n == 4; Usb.resets += 1; bus_reset()
+        else: raise AssertionError(hex(code))
+        return 1
+    if code == 0x80002008:
+        if not Usb.results: last_error = 31; return 0
+        uc.mem_write(out, struct.pack("<IHHHH", Usb.results.pop(0), 0x3F, Usb.ident[0], Usb.ident[1], 0x409)); w32(got, 0x30C)
+    elif code == 0x80002024: w32(out, int(Usb.connected))
+    elif code == 0x8000201C: Usb.timeout = u32(inp)
+    elif code == 0x80002020: Usb.size = u32(inp)
+    elif code == 0x80002018: pass
+    elif code == 0x80002010: uc.mem_write(out, struct.pack("<4H", len(Usb.known), 20, 0, 0))
+    elif code == 0x80002014: uc.mem_write(out, b"".join(Usb.known)); w32(got, 0x30C * len(Usb.known))
+    elif code == 0x80002000:
+        Usb.registered = bytes(uc.mem_read(inp, 0x30C))
+        if Usb.registered not in Usb.known: Usb.known.append(Usb.registered)
+    elif code == 0x00222008: Usb.accessory_resets += 1; Usb.connected = Usb.stock_on = False; Usb.phone.out = b""; Usb.enum_at = now + 350
+    else: last_error = 87; return 0
+    return 1
+
+
+def plug(phone, serial="R58M12345", vid=0x04E8):
+    Usb.phone, Usb.there, Usb.ident = phone, True, (vid, 0x6860, serial)
+    Usb.enum_at = now + 350
+
+
+def unplug():
+    if Usb.stock and not Usb.connected: Usb.delete_at = now + 60
+    Usb.connected = Usb.there = Usb.stock_on = False
+
+
+# ---- Qt's side of the signals: the slot is found by name in the program's hand-written meta-object, as Qt does it ----
+def slot_id(receiver, name):
+    meta = call(u32(u32(receiver)), receiver)
+    strings, data = u32(meta + 4), u32(meta + 8)
+    text = lambda i: bytes(uc.mem_read(strings + 16 * i + i32(strings + 16 * i + 12), i32(strings + 16 * i + 4))).decode()
+    count, at = u32(data + 16), u32(data + 20)
+    for i in range(count):
+        if text(u32(data + 4 * (at + 5 * i))) + "()" == name: return i, u32(meta + 12)
+    raise SystemExit("no slot " + name)
+
+
+ids = {}
+
+
+def emit(signal, *values):
+    receiver, slot, _how = links[signal]
+    if signal not in ids: ids[signal] = slot_id(receiver, slot)
+    a = SCRATCH
+    w32(a, 0, *[a + 64 + 4 * i for i in range(len(values))])
+    if values: w32(a + 64, *values)
+    call(ids[signal][1], receiver, 0, ids[signal][0], a)
+
+
+def advance(ms):
+    """lets the unit run for this long"""
+    global now, updates
+    end = now + ms
+    while True:
+        while pending: threads.append(Thread(*pending.pop(0), "callback"))
+        while born:
+            fn, a, reserve, by, h = born.pop(0)
+            t = Thread(fn, (a,), "thread %d" % (100 + len(all_threads)), reserve); threads.append(t); all_threads.append(t)
+        usb_time()
+        if Usb.back_at and now >= Usb.back_at: Usb.back_at = 0; attach(); Usb.phone = Usb.phone if Usb.phone.stage == "greeting" else new_phone()
+        for x in [x for x in wave_done if x[0] <= now]: wave_done.remove(x); w32(x[1] + 16, u32(x[1] + 16) | 1)
+        if Car.mic_open and Car.mic_add and now >= Car.mic_at + 64:
+            Car.mic_at += 64; b = Car.mic_add.pop(0); uc.mem_write(u32(b), struct.pack("<1024h", *[(i * 9) % 2000 - 1000 for i in range(1024)])); w32(b + 8, 2048); w32(b + 16, 1)
+        ran = False
+        for t in list(threads):
+            if t.wake <= now or (t.on and t.on()):
+                then, t.on, t.then = t.then, None, None
+                run(t, then() if then else None); ran = True
+        for i, t in list(timers.items()):
+            if t[1] <= now:
+                t[1] = now + t[0]; w32(SCRATCH + 128, i); call(u32(u32(t[2]) + 4 * TIMER_EVENT), t[2], SCRATCH + 128)
+        if updates: updates = 0; emit("afterRendering()"); emit("frameSwapped()")
+        for f in every: f()
+        if ran and any(t.wake <= now or (t.on and t.on()) for t in threads) or born or pending: continue
+        if now >= end: return
+        soon = [end] + [t.wake for t in threads if t.wake > now] + [t[1] for t in timers.values() if t[1] > now] + [x[0] for x in wave_done]
+        soon += [t for t in (Usb.back_at, Usb.enum_at, Usb.delete_at, Usb.disable_at) if t]
+        if Car.mic_open: soon.append(Car.mic_at + 64)
+        now = max(now + .01, min(soon))
+
+
+def until(what, ms=20000):
+    end = now + ms
+    while now < end:
+        if what(): return True
+        advance(50)
+    return bool(what())
+
+
+def place(state):
+    global layout
+    layout = {2: (0, 0, 0, 0, 0, 0, 2), 3: (8, 320, 748, 576, 8, 499, 3), 4: (10, 56, 748, 856, 10, 56, 4)}[state]
+    emit("notifyWillSetWidgetState()"); advance(100); emit("notifyDidSetWidgetState()")
+
+
+def window_event(kind, key=0):
+    shell = links["finger(int,int,int,int)"][0]
+    w32(SCRATCH + 192, kind, key)
+    return call(u32(u32(shell) + 4 * 5), shell, 0x7000F000, SCRATCH + 192) & 0xFF
+
+
+def tell_car(slot, *a, who=None):
+    l = who or Car.listener
+    call(u32(u32(l) + 4 * slot), l, *a)
+
+
+SHARED = os.path.join(UNIT, "HDD3", "homebrew", "logs", "AAProdigy")
+
+
+def the_log():
+    d = os.path.join(DATA, "logs")
+    return "".join(open(os.path.join(d, f), encoding="latin-1", newline="").read() for f in sorted(os.listdir(d)) if f.endswith(".log"))
+
+
+TIMER_EVENT, SCRATCH, every, all_threads, fails = 6, alloc(256), [], [], []
+new_phone = lambda: Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))
+
+
+def check(what, ok, detail=""):
+    print(("ok    " if ok else "FAIL  ") + what + ("" if ok else "  -> %s" % (detail,)))
+    if not ok: fails.append(what)
+
+
+# ---- the stories ----
+def video(p, i, n=3000, config=False):
+    if config: p.message(1, 1, b"\0\0\0\1\x67SPS\0\0\0\1\x68PPS")
+    p.data(1, i * 33333, b"\0\0\0\1" + (b"\x65" if config else b"\x41") + bytes([i & 255]) * n)
+
+
+def session(p, wait=30000):
+    """as a phone does it: up to pictures"""
+    ok = until(lambda: p.stage == "encrypted" and p.services, wait)
+    if not ok: return False
+    p.open_all()
+    if not until(lambda: p.last(1, 0x8008) == [(1, 1), (2, 0)] or p.last(1, 0x8008) == [(1, 1), (2, 1)]): return False
+    p.message(1, 0x8001, pb((1, 1), (2, 0)))
+    video(p, 0, 700000, config=True)                    # larger than one input buffer
+    return until(lambda: p.acks.get(1, 0) >= 2)
+
+
+def expected(n, w, h, row, rows, x, cw):
+    y, uv = picture(n, w, h, row, rows)
+    return b"".join(y[i * row + x:i * row + x + cw] for i in range(h)), b"".join(uv[i * row + x:i * row + x + cw] for i in range(h // 2))
+
+
+def start():
+    global layout, gui
+    layout = (8, 320, 748, 576, 8, 499, 3)
+    cmd = alloc(256); wput(cmd, '0x00000004 0x000000da "" "" 0:3:1:0:0x0a:2')
+    gui = Thread(base + entry, (1, 0, cmd), "GUI"); all_threads.append(gui)
+    check("start-up reaches the event loop", run(gui) == "exec")
+    check("the page is the app's own", props["source"].endswith("\\app\\qml\\main.qml"))
+
+
+def story_1():
+    """a new unit, a phone is plugged in, everything is used"""
+    os.makedirs(os.path.join(UNIT, "UH1"))
+    start(); advance(3000)
+    check("it asks for full screen by itself, once", len(full_asked) == 1)
+    place(4); advance(500)
+    check("the built-in certificate is ready at once, with no stick", props["identity"] == 1, props.get("identity"))
+    check("it asks for a phone", props["head"] == "Connect your phone", props.get("head"))
+    check("with none there, the log lists what the unit has", "the unit's 3 devices: AOA1: DSK1: WAV1:" in the_log())
+    # a stick may still bring your own certificate, which takes over from the built-in one
+    shutil.rmtree(os.path.join(UNIT, "UH1")); advance(6000)
+    d = os.path.join(UNIT, "UH1", "AAProdigy"); os.makedirs(d)
+    for a, b in (("unit-zone.pem", "headunit.crt"), ("unit.key", "headunit.key")): shutil.copy(os.path.join(CERTS, a), os.path.join(d, b))
+    check("a stick's own certificate is taken over", until(lambda: os.path.exists(os.path.join(DATA, "user-key.pem")), 12000) and props["identity"] == 1, props["identity"]); advance(1500)
+    check("it still asks for a phone", props["head"] == "Connect your phone", props.get("head"))
+    p = new_phone(); plug(p)
+    check("the phone is registered as the driver wants it, and reset", until(lambda: Usb.connected) and Usb.resets == 1 and struct.unpack("<IHHHH", Usb.registered[:12]) == (0x100, 0x11, 0x04E8, 0, 0x409)
+          and Usb.registered[0x20C:].decode("utf-16le").rstrip("\0") == "R58M12345", (Usb.resets, Usb.registered))
+    check("the whole way to the first picture", session(p), (p.stage, the_log()[-1500:]))
+    check("the certificate is kept", os.path.getsize(os.path.join(DATA, "user-key.pem")) > 1000)
+    seen = [x for x in Decoder.log if x[0] == "picture"]
+    check("the decoder gets settings and picture as one", len(seen) == 1 and seen[0][1].startswith(b"\0\0\0\1\x67SPS\0\0\0\1\x68PPS\0\0\0\1\x65") and len(seen[0][1]) == 700005 + 16, [len(x[1]) for x in seen])
+    advance(200)
+    y, uv = expected(0, 1280, 720, 1280, 736, 326, 628)
+    check("the part between the margins fills the full screen", drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
+    check("point for point", drawn[11] == (628, 720, 0x1909, y) and drawn[12] == (314, 360, 0x190A, uv), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
+    check("the page makes room", props["projecting"] == 1)
+    # 10 seconds of pictures, music and the phone's clock
+    i, music, t0 = 0, rnd.randbytes(1920 * 4), now
+    p.message(0, 18, pb((1, 1))); until(lambda: p.last(0, 19)); check("music: the car gives its sound", p.last(0, 19) == [(1, 1), (2, 0)])
+    p.message(4, 0x8001, pb((1, 1), (2, 0)))
+    tone = struct.pack("<3840h", *[v for k in range(1920) for v in (8000 if k % 96 < 48 else -8000,) * 2])
+    base_pics = Decoder.pictures
+
+    def flow():
+        nonlocal i, sent
+        while now - t0 > i * 33.3: i += 1; video(p, i, rnd.randint(500, 30000))
+        while now - t0 > sent * 40: sent += 1; p.data(4, sent * 40000, tone)
+    sent = 0; every.append(flow); advance(6000)
+    check("six seconds of pictures: %d came, %d decoded, %d drawn, none left out" % (i, Decoder.pictures - base_pics, gl_calls["glDrawArrays"]), Decoder.pictures - base_pics >= i - 3 and p.acks[1] >= i and gl_calls["glDrawArrays"] > i * .8)
+    s = struct.unpack("<%dh" % (len(Car.played[5]) // 2), Car.played[5]); loud = sum(abs(v) == 8000 for v in s) / 2 / 48000
+    check("music on the device the car names, %.1f s of it without a hole" % loud, Car.log[:2] == [("open", 5, 48000), ("mute", 0)] and loud > 5.4, Car.log)
+    p.message(5, 0x8001, pb((1, 2), (2, 0))); n0 = len(Car.played[5])
+    for k in range(10): p.data(5, k * 20000, struct.pack("<320h", *[0] * 320))
+    advance(450)
+    s = struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:]); low = min(abs(v) for v in s if v)
+    check("the music is softer while directions are spoken (%d of 8000)" % low, low < 4000)
+    # fingers
+    emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 0, 2, 0, 10000); emit("finger(int,int,int,int)", 2, 1, 2500, 5000); emit("finger(int,int,int,int)", 3, 0, 0, 0)
+    emit("finger(int,int,int,int)", 1, 1, 2500, 5000); emit("finger(int,int,int,int)", 1, 2, 0, 9000); advance(200)
+    check("two fingers", p.touches == [(0, 0, [(314, 360, 0)]), (5, 1, [(314, 360, 0), (0, 719, 1)]), (2, 0, [(157, 360, 0), (0, 719, 1)]), (6, 0, [(157, 360, 0), (0, 719, 1)]), (1, 0, [(0, 648, 1)])], p.touches)
+    check("the car's buttons", window_event(6, 0x01000083) and window_event(7, 0x01000083) and window_event(7, 0x01000086)); advance(100)
+    check("reach the phone once each", p.keys == [(87, 1), (87, 0), (85, 1), (85, 0)], p.keys)
+    # microphone, driving, night
+    p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(1500)
+    check("the microphone is heard: %d bytes" % len(p.mic), len(p.mic) >= 2048 * 15 and ("mic", 20) in Car.log and p.mic[:2048] == struct.pack("<1024h", *[(k * 9) % 2000 - 1000 for k in range(1024)]))
+    p.message(7, 0x8005, pb((1, 0))); advance(300); check("and closed", not Car.mic_open)
+    drive = lambda: [one(unpb(one(m, 13)), 1) for c, _, k, m in p.got if (c, k) == (3, 0x8003) and one(m, 13) is not None]
+    check("restricted until the car speaks", drive() == [27], drive())
+    tell_car(2, 0, 0, who=Car.hu); advance(100); tell_car(2, 3, 1, who=Car.hu); advance(100); check("standing, then driving", drive() == [27, 0, 27], drive())
+    Car.night = 1; advance(2500); check("night", one(unpb(one(p.last(3, 0x8003), 10)), 1) == 1)
+    # the car takes the sound
+    n0 = len(Car.played[5]); Car.sound_free = False; tell_car(6, 0); advance(300); n1 = len(Car.played[5]); advance(500)
+    check("another source: silent at once, the car and the phone are told", n1 - n0 < 48000 * 4 * .15 and len(Car.played[5]) == n1 and Car.log[-2:] == [("close",), ("stopped",)] and p.last(0, 19) == [(1, 3), (2, 1)], (Car.log[-2:], p.last(0, 19)))
+    Car.sound_free = True; tell_car(6, 1); advance(500); check("and back again", p.last(0, 19) == [(1, 1), (2, 1)] and len(Car.played[5]) > n1)
+    # away and back
+    place(3); advance(400); check("on the home screen the phone stops sending pictures", p.last(1, 0x8008) == [(1, 2), (2, 1)], p.last(1, 0x8008))
+    n = gl_calls["glDrawArrays"]; advance(500); check("and none is drawn", gl_calls["glDrawArrays"] == n)
+    p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(400); check("but the next turn is shown", (props["turn"], props["sign"], props["guiding"]) == ("Main Street", 2, 1), props.get("turn"))
+    p.message(9, 0x8005, pb((1, 350))); p.message(10, 0x8003, pb((1, "Secret Söng"), (2, "Secret Band"))); p.message(10, 0x8001, pb((1, 2))); advance(400)
+    check("how far, and the song", (props["distance"], props["songTitle"], props["songArtist"], props["playing"]) == ("350 m", "Secret Söng", "Secret Band", 1), props)
+    k0 = len(p.keys); emit("command(int,int)", 10, 87); emit("command(int,int)", 10, 3); advance(100); check("its buttons reach the phone, and only those", p.keys[k0:] == [(87, 1), (87, 0)], p.keys[k0:])
+    check("the decoder has proved itself: its marker is gone", not os.path.exists(os.path.join(DATA, "decoder.try")))
+    place(4); advance(400); check("it comes back", p.last(1, 0x8008) == [(1, 1), (2, 1)] and gl_calls["glDrawArrays"] > n)
+    p.message(1, 0x8007, pb((1, 0), (2, 2), (3, 1))); advance(400); check("the phone's way out leads to the page", props["projecting"] == 0 and p.last(1, 0x8008)[0] == (1, 2))
+    emit("command(int,int)", 2, 0); advance(300); check("and the button back", p.last(1, 0x8008)[0] == (1, 1))
+    every.clear(); unplug(); advance(3000)
+    check("unplugged: it says so and waits", props["connected"] == 0 and props["head"] == "Connect your phone", (props["connected"], props["head"]))
+    check("the decoder is given back: %s" % (Decoder.log[-1],), Decoder.log[-1] == ("freed", 1, 0))
+    p = new_phone(); plug(p); check("the next time as well", session(p))
+    advance(6000)
+    logs = sorted(os.listdir(os.path.join(UNIT, "UH1", "AAProdigy")))
+    check("the logs are on the stick: %s" % logs, "view-0001.log" in logs and not [f for f in logs if f.endswith(".h264")])
+    a, b = (open(os.path.join(d, "view-0001.log"), "rb").read() for d in (os.path.join(DATA, "logs"), os.path.join(UNIT, "UH1", "AAProdigy")))
+    check("whole, but for the last seconds (%d of %d bytes)" % (len(b), len(a)), a.startswith(b) and len(b) > len(a) * .8)
+    s = open(os.path.join(SHARED, "view.log"), "rb").read(); first, _, rest = s.partition(b"\r\n")
+    check("the shared log has a first line like every app's", first == b"==== AAProdigy view, 2026-12-26 09:05:07 UTC by the unit's clock, 1 s after the unit started", first)
+    check("and the same lines (%d of %d bytes)" % (len(rest), len(a)), a.endswith(rest[-2000:]) and len(rest) > len(a) * .8)
+    private = [w for w in (b"R58M12345", b"Secret", b"Main Street", b"Pixel", b"Google", b"test head unit", b"test phone", b"PRIVATE", b"11:22:33") if w in s or w in a]
+    check("nothing private in either", not private, private)
+
+
+def story_2():
+    """phones that refuse, are silent, or are held by the car's own app"""
+    start(); place(4); advance(1000)
+    p = Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"), trusts=os.path.join(CERTS, "authority.pem"))
+    globals()["new_phone"] = lambda: Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"), trusts=os.path.join(CERTS, "authority.pem"))
+    plug(p); until(lambda: props.get("stage") == 8, 30000)
+    check("a phone that does not trust us: said on the screen", props["stage"] == 8 and "did not accept" in props["detail"], props.get("detail"))
+    advance(12000); check("tried once more by itself, then not again", Usb.accessory_resets == 1 and "waiting for the button" in the_log(), Usb.accessory_resets)
+    emit("command(int,int)", 1, 0); advance(8000); check("the button tries again", Usb.accessory_resets >= 2, Usb.accessory_resets)
+    unplug(); advance(1500)
+    globals()["new_phone"] = lambda: Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))
+    Usb.stock = True; p = new_phone(); p.silent = True; n = Usb.resets; plug(p); advance(2500)
+    check("with the car's own app running, it gets the first go", Usb.resets == n)
+    until(lambda: props["stage"] == 1); until(lambda: props["stage"] == 8, 40000)
+    check("a phone that does not answer: said, and not blamed on the other app, which was kept out", "no answer" in props["detail"] and not Usb.stock_on, props["detail"]); Usb.stock = False
+    Usb.deaf = True; advance(60000); check("a phone that takes nothing does not hang it", "takes no data" in the_log() or props["stage"] in (1, 8), props["stage"])
+
+
+def story_3():
+    """nothing of the unit is as expected"""
+    missing.update({"libomxr_core.dll", "QtVictoriaIF.dll", "AppSettingLib.dll", "toolhelp.dll", "memcpy", "CeSetThreadPriority", "waveInOpen"})
+    start(); place(4); advance(2500)
+    check("it stays up without the unit's libraries", props["head"] == "Connect your phone")
+    Usb.phone, Usb.there, Usb.connected, p = new_phone(), True, True, None; Usb.ident = (0x04E8, 0x6860, "R58M12345"); Usb.known = [known_phone()]
+    p = Usb.phone
+    check("a phone that the car has switched over is taken as it is, sound refused", session(p))
+    check("no decoder: said on the screen", until(lambda: props.get("videoBad") == 1), props.get("videoBad"))
+    check("and tried once more at 480", until(lambda: props.get("resolution") == 480) and until(lambda: Usb.phone is not p and Usb.connected, 30000), props.get("resolution"))
+    p = Usb.phone; check("without waiting for a button", session(p), (p.stage, the_log()[-1500:]))
+    p.message(0, 18, pb((1, 1))); advance(300); check("no sound: the phone is told so", p.last(0, 19) == [(1, 3), (2, 0)])
+    for i in range(30): video(p, i)
+    advance(500); check("pictures are still acknowledged, so the session lives", p.acks[1] == 32, p.acks)
+    t = the_log(); check("every missing piece is in the log", all("%s cannot be loaded" % m in t for m in ("libomxr_core.dll", "QtVictoriaIF.dll", "AppSettingLib.dll", "toolhelp.dll")) and "there is no waveInOpen" in t)
+    # a crash
+    rec, ctx, info = alloc(80), alloc(80), alloc(8)
+    w32(rec, 0xC0000005, 0, 0, 0x12345, 2, 0, 0x44); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+    call(Car.crash, info); check("a crash is written down at once", "[crash] code c0000005 at 12345, address 0 44" in the_log() and "pc=888" in the_log(), the_log()[-600:])
+
+
+def story_4():
+    """directions while the radio plays; other settings from a stick; an identity from it"""
+    d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d)
+    open(os.path.join(d, "settings.txt"), "w", newline="").write("; mine\r\nresolution = 1080\r\nfps=60\r\nsize = 125\r\nnonsense = 4\r\nmicrophone = 7\r\nkeep_pictures = 1\r\nprotocol = 6\r\nbluetooth_address = 00:11:22:33:44:55\r\n")
+    for a, b in (("unit-ec.pem", "identity-cert.pem"), ("unit-ec.key", "identity-key.pem")): shutil.copy(os.path.join(CERTS, a), os.path.join(d, b))
+    Car.sound_free, Car.second_free = False, True
+    start(); place(4); advance(4000)
+    p = Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"), trusts=os.path.join(CERTS, "authority.pem")); plug(p)
+    check("the identity from the stick is shown to the phone, and taken", session(p), (p.stage, props["detail"]))
+    v = dict(unpb(one(p.services[1][1], 4)))
+    check("the settings as well", (v[1], v[2], v[3], v[5]) == (3, 1, 976, 252) and one(p.services[8][1], 1) == b"00:11:22:33:44:55" and p.asked == 6, v)
+    advance(300); y, uv = expected(0, 1920, 1080, 1920, 1088, 488, 944)
+    check("1080 points: the right part", drawn[11] == (944, 1080, 0x1909, y) and drawn[12] == (472, 540, 0x190A, uv), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
+    p.message(0, 18, pb((1, 1))); advance(1000); check("the radio plays on: no music", p.last(0, 19) == [(1, 3), (2, 0)] and not Car.played, p.last(0, 19))
+    p.message(0, 18, pb((1, 3))); advance(600); check("but directions may be spoken", p.last(0, 19) == [(1, 7), (2, 0)], p.last(0, 19))
+    p.message(5, 0x8001, pb((1, 2), (2, 0)))
+    t = struct.pack("<320h", *[5000] * 320)
+    for k in range(50): p.data(5, k * 20000, t)
+    advance(1500); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); advance(2500)
+    s = struct.unpack("<%dh" % (len(Car.played.get(23, b"")) // 2), Car.played.get(23, b"")); n = sum(v == 5000 for v in s) / 2 / 48000
+    check("on the second output, %.2f of 1.00 s" % n, .93 < n < 1.03 and not Car.played.get(5))
+    check("which is given back", Car.log[-1] == ("gives", "OutputInfota"), Car.log[-3:])
+    t = the_log(); check("mistakes in the settings are named", "nonsense is not known" in t and "microphone = 7 is not possible" in t)
+    emit("command(int,int)", 3, 480); check("a setting changed by hand is kept", "resolution = 480" in open(os.path.join(DATA, "settings.txt")).read())
+
+
+def story_5():
+    """a decoder that gives up, floods, lots of short sessions"""
+    start(); place(4); advance(1000)
+    p = new_phone(); plug(p); check("up", session(p))
+    shell = Decoder.comp
+    for k in range(25): later(u32(Decoder.cb), shell, 0, 1, 0x8000100A, 0, 0)
+    advance(100); video(p, 1); n = Decoder.pictures; ok = until(lambda: "the decoder is started anew" in the_log(), 3000)
+    advance(500); check("a decoder full of errors is started anew, and the phone sends a whole picture", ok and [m[0] for c, _, k, m in p.got if (c, k) == (1, 0x8008)][-2:] == [(1, 2), (1, 1)])
+    video(p, 2, config=True); advance(300); check("it decodes again", Decoder.pictures > n)
+    for k in range(300): p.data(4, k, rnd.randbytes(3840 * 2)); video(p, k, 2000)
+    advance(4000); check("a flood of pictures and sound is survived", props["stage"] == 6 and p.acks[1] > 100, p.acks)
+    for k in range(6):
+        unplug(); advance(rnd.randint(300, 1500)); p = new_phone(); plug(p); advance(rnd.randint(1, 4000))
+    ok = until(lambda: Usb.connected and Usb.phone.stage == "encrypted", 20000); p = Usb.phone
+    check("cable in and out six times, then a session", ok and session(p), (p.stage, props["head"]))
+
+
+def story_6():
+    """half an hour"""
+    start(); place(4); advance(1000)
+    p = new_phone(); plug(p); check("up", session(p))
+    n, h0 = 0, None
+    for minute in range(30):
+        for k in range(4): video(p, n, 9000); n += 1; p.data(4, n, rnd.randbytes(7680)); advance(250)
+        advance(59000)
+        if minute == 8: h0 = heap_at
+    check("still running after %d minutes" % (now / 60000), props["stage"] == 6 and Usb.connected)
+    check("no memory is lost: %d kB more" % ((heap_at - h0) >> 10), heap_at - h0 < 64 << 10)
+    b = os.path.getsize(os.path.join(DATA, "logs", "view-0001.log")); check("the log grows slowly: %d kB" % (b >> 10), b < 1 << 20)
+
+
+def story_7():
+    """no cable at all: the phone's hotspot and its head unit server"""
+    start(); place(4); advance(5000)
+    check("no network: it asks for cable or hotspot", "hotspot" in props["detail"], props["detail"])
+    Air.gateway = "192.168.43.1"; advance(6000)
+    check("the phone is there but its server is off: said, with what to do", "Start head unit server" in props["detail"] and Air.rule and not Air.urls, props["detail"])
+    Air.server = True; ok = until(lambda: Air.open, 8000)
+    check("the whole way to the first picture, without a cable", ok and session(Air.phone) and not Usb.registered, (props["head"], the_log()[-1500:]))
+    p = Air.phone; advance(200); y, uv = expected(0, 1280, 720, 1280, 736, 326, 628)
+    check("the picture is right", drawn[11] == (628, 720, 0x1909, y) and drawn[12] == (314, 360, 0x190A, uv))
+    for i in range(1, 60): video(p, i, 60000); advance(33)
+    advance(1000); check("large pictures keep coming: %s acknowledged" % p.acks[1], p.acks[1] == 61)
+    emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(100); check("touch", len(p.touches) == 2, p.touches)
+    Air.open = False; advance(300); check("out of reach: said, until the next try", props["stage"] == 7 and props["head"] == "Disconnected", (props["stage"], props["head"]))
+    ok = until(lambda: Air.open and Air.phone is not p, 8000); p = Air.phone; check("and connected again by itself", ok and session(p))
+    p.message(0, 15, pb((1, 1))); advance(600); Air.open = False; n = Air.tried; advance(15000)
+    check("ended on the phone: it is left in peace", Air.tried == n and props["stage"] == 7, (Air.tried, n))
+    emit("command(int,int)", 1, 0); ok = until(lambda: Air.open, 8000); check("until the button", ok and session(Air.phone))
+    Air.open = False; Air.silent = True; ok = until(lambda: "Stop head unit server" in props["detail"], 45000)
+    check("a phone that takes the connection and is silent: said, with what to do", ok and "own Android Auto" not in props["detail"], props["detail"])
+    n = Air.tried; advance(20000); check("which stays there, and the phone is left in peace", "Stop head unit server" in props["detail"] and Air.tried == n, props["detail"])
+    Air.silent = False; Air.open = False; emit("command(int,int)", 1, 0); ok = until(lambda: Air.open, 8000); check("after that it goes on", ok and session(Air.phone))
+    Air.open = Air.server = False; advance(5000); p = new_phone(); plug(p); check("a cable goes first when there is one", until(lambda: Usb.connected) and session(p))
+    unplug(); Air.blocked = True; advance(9000); check("a firewall is named", "firewall" in the_log() and Air.urls[:2] == ["https://192.168.43.1:443/", "http://192.168.43.1:5277/"], Air.urls)
+    check("no address in the log", "192.168" not in the_log() and "WLAN1" not in the_log())
+
+
+def story_8():
+    """a firewall that wants the address registered; and the last run ended while the decoder was starting"""
+    open(os.path.join(DATA, "decoder.try"), "w").write("1")
+    Air.gateway, Air.server, Air.wants = "192.168.43.1", True, "http://192.168.43.1:5277/"
+    start(); place(4)
+    check("the second way opens it", until(lambda: Air.open, 30000) and Air.urls == ["https://192.168.43.1:443/", "http://192.168.43.1:5277/"], Air.urls)
+    p = Air.phone; session(p); advance(500)
+    check("the decoder is left alone, and the page says so", props["videoBad"] == 2 and not Decoder.log, (props.get("videoBad"), Decoder.log))
+    for i in range(20): video(p, i)
+    advance(500); check("the session lives all the same", p.acks[1] >= 20 and props["stage"] == 6, p.acks)
+    emit("command(int,int)", 9, 0); advance(600); check("the user wants it: the phone is asked for a whole picture", [m[0] for c, _, k, m in p.got if (c, k) == (1, 0x8008)][-2:] == [(1, 2), (1, 1)])
+    video(p, 30, config=True); advance(500)
+    check("and there it is, the marker with it", props["videoBad"] == 0 and Decoder.pictures >= 1 and os.path.exists(os.path.join(DATA, "decoder.try")), (props["videoBad"], Decoder.pictures))
+    for i in range(200): video(p, 31 + i); advance(33)
+    check("which goes after a few seconds", not os.path.exists(os.path.join(DATA, "decoder.try")))
+    emit("command(int,int)", 1, 0); ok = until(lambda: Air.phone is not p and Air.open, 20000)
+    check("a new start: goodbye is said, then it goes on by itself", ok and p.last(0, 15) == [(1, 1)] and session(Air.phone), p.last(0, 15))
+    check("no address in the log", "192.168" not in the_log())
+
+
+def story_9():
+    """a decoder that takes pictures and gives none; a stick with files that do not fit"""
+    d = os.path.join(UNIT, "UH1", "AAProdigy"); os.makedirs(d)
+    for a, b in (("unit.pem", "headunit.crt"), ("phone.key", "headunit.key")): shutil.copy(os.path.join(CERTS, a), os.path.join(d, b))
+    start(); place(4); check("a key of another certificate: said", until(lambda: props.get("identity") == 2), props.get("identity"))
+    shutil.rmtree(os.path.join(UNIT, "UH1")); advance(6000); os.makedirs(d)
+    for a, b in (("unit.pem", "headunit.crt"), ("unit.key", "headunit.key")): shutil.copy(os.path.join(CERTS, a), os.path.join(d, b))
+    check("the right one: taken", until(lambda: props["identity"] == 1, 12000)); advance(1500)
+    globals()["decode"] = lambda: [later(u32(Decoder.cb + 4), Decoder.comp, 0, Decoder.inputs.pop(0)[3]) for _ in list(Decoder.inputs)]
+    p = new_phone(); plug(p); check("up", until(lambda: p.stage == "encrypted" and p.services, 20000)); p.open_all(); until(lambda: p.last(1, 0x8008)); p.message(1, 0x8001, pb((1, 1), (2, 0)))
+    video(p, 0, config=True)
+    for i in range(200): video(p, i + 1); advance(33)
+    check("after six seconds without one: 480 and once more", until(lambda: props["resolution"] == 480 and Usb.phone is not p and Usb.phone.stage == "encrypted", 30000), props["resolution"])
+    p = Usb.phone; until(lambda: p.services); check("which the phone is told", dict(unpb(one(p.services[1][1], 4)))[1] == 1)
+    p.open_all(); until(lambda: p.last(1, 0x8008)); p.message(1, 0x8001, pb((1, 1), (2, 0))); video(p, 0, config=True)
+    for i in range(200): video(p, i + 1); advance(33)
+    advance(5000); check("then the page says it, and the session stays", props["videoBad"] == 1 and props["stage"] == 6 and Usb.phone is p, (props["videoBad"], props["stage"]))
+
+
+def story_10():
+    """what the car of 26 December did: a phone that was plugged in before, the car's own app that has it already, a driver that says nothing for long"""
+    Usb.stock, Usb.place = True, 3; p = new_phone(); plug(p); start(); place(4)
+    check("a phone that was plugged in before the app was opened is found, and switched over", until(lambda: Usb.connected, 15000) and Usb.resets == 1 and session(p), (Usb.resets, Usb.deleted, props["head"], the_log()[-1500:]))
+    check("although the car's app deletes it from the driver's list as soon as it is reset", Usb.deleted >= 1 and listed(), Usb.deleted)
+    check("the car's own app has not begun, and has taken nothing", not Usb.stock_on and not Usb.stolen)
+    for i in range(30): video(p, i); advance(33)
+    advance(500); check("pictures come", p.acks[1] >= 30, p.acks)
+    advance(15000); check("the car's app does not cut it off later", Usb.connected and props["stage"] == 6 and Usb.phone is p, (Usb.connected, props["stage"]))
+    unplug(); advance(4000); check("taken out: said", props["head"] == "Connect your phone", props["head"])
+    # quiet for longer than ten seconds
+    p = new_phone(); p.silent = True; plug(p); ok = until(lambda: Usb.connected and props["stage"] == 1, 15000); advance(14000)
+    check("a phone that says nothing for 14 s is waited for", ok and props["stage"] == 1 and Usb.connected and "read failed" not in the_log(), (props["stage"], props["detail"]))
+    unplug(); advance(4000)
+    # the car's app was quicker, twice
+    Usb.stock_first = 2; n = Usb.accessory_resets; plug(new_phone())
+    ok = until(lambda: Usb.accessory_resets == n + 2 and Usb.connected, 60000); p = Usb.phone
+    check("two readers on one phone are noticed, and it is connected anew until they are not", ok and session(p) and Usb.stolen > 0, (Usb.accessory_resets - n, Usb.stolen, the_log()[-2500:]))
+    check("no serial number in the log", "R58M12345" not in the_log())
+
+
+def story_11():
+    """the car's own app has the phone, and shows its picture, when this one is opened"""
+    Usb.stock = Usb.stock_on = True; p = new_phone(); plug(p); Usb.enum_at = 0; Usb.connected = True; Usb.known = [known_phone()]; p.out = rnd.randbytes(8235)
+    start(); place(4); ok = until(lambda: Usb.accessory_resets == 1 and Usb.connected, 15000)
+    check("the phone is connected anew, and the car's app is out", ok and not Usb.stock_on, (Usb.accessory_resets, Usb.stock_on))
+    p = Usb.phone
+    check("then it is ours at the first try", session(p) and Usb.accessory_resets == 1 and not Usb.stolen, (p.stage, Usb.stolen, the_log()[-2500:]))
+    emit("command(int,int)", 1, 0); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); check("a new start works too", ok and session(Usb.phone))
+
+
+started = time.time()
+try:
+    globals()["story_" + STORY]()
+    check("nothing was written behind a block of memory", not fences(), fences())
+    check("no function waits for a name the program did not check: %d looked up" % len(asked), True)
+    print("stacks: " + ", ".join("%s %d kB" % (t.name, t.used() >> 10) for t in all_threads))
+    check("stacks are large enough", all(t.used() < t.reserved * .7 for t in all_threads), [(t.name, t.used(), t.reserved) for t in all_threads])
+except (UcError, KeyError, AssertionError, IndexError) as e:
+    import traceback; traceback.print_exc(); fails.append(repr(e))
+advance_ok = True
+if VERBOSE or fails: print(the_log()[-int(os.environ.get("LOG", "6000")):])
+print("story %s: memory %d kB, %d s of the unit in %.0f s" % (STORY, (heap_at - HEAP) // 1024, now // 1000, time.time() - started))
+sys.exit("FAILED: %s" % fails if fails else 0)

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""The page (qml/), loaded with the PC's Qt 6: that it is valid, that its buttons and fingers say the right thing, and pictures of it
+in build/page/. The unit's Qt is 5.1, so everything the page uses is also looked up in a list of what was there in Qt Quick 2.0."""
+import os
+import re
+import sys
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer, QUrl  # noqa: E402
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QPointingDevice  # noqa: E402
+from PySide6.QtQuick import QQuickView  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(HERE, "build", "page")
+os.makedirs(OUT, exist_ok=True)
+fails = []
+
+
+def check(what, ok, detail=""):
+    print(("ok    " if ok else "FAIL  ") + what + ("" if ok else "  -> %s" % (detail,)))
+    if not ok: fails.append(what)
+
+
+QML = {f: open(os.path.join(HERE, "qml", f), encoding="utf-8").read() for f in sorted(os.listdir(os.path.join(HERE, "qml"))) if f.endswith(".qml")}
+text = re.sub(r"//.*", "", "\n".join(QML.values()))
+own = {f[:-4] for f in QML}
+used = set(re.findall(r"(?:^|[;{(\s])([A-Z]\w+)(?: on \w+)? \{", text))
+check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation"} | own, used)
+check("one import, version 2.0", set(re.findall(r"^import .*", text, re.M)) == {"import QtQuick 2.0"})
+LACKING = re.compile(r"\bdrag\s*[.{]|\bDrag\b|\bDropArea\b|import QtQuick 2\.[1-9]|import Qt(?!Quick 2\.0)|\bCanvas\b|\bmipmap\b"
+                     r"|\b(left|right|top|bottom)?[pP]adding:|=>|`|\blet\s+\w+\s*=|\bconst\s+\w"
+                     r"|\.(includes|startsWith|endsWith|repeat|padStart|padEnd|find|findIndex|fill|entries|values)\("
+                     r"|Object\.(assign|values|entries)|Number\.is|Math\.(sign|trunc|log10|hypot)|\bfor\s*\([^;)]* of |onPressed: \(")
+for f, s in QML.items(): check("nothing the unit's Qt lacks: " + f, not LACKING.search(re.sub(r"//.*", "", s)), LACKING.search(re.sub(r"//.*", "", s)))
+sizes = [int(n) for n in re.findall(r"font\.pixelSize: (\d+)", QML["main.qml"].split("-- the last lines of the log --")[0])]
+check("no text under 20 px", min(sizes) >= 20, sizes)
+cpp = open(os.path.join(HERE, "src", "shell.cpp"), encoding="utf-8").read()
+set_by_program = set(re.findall(r'\bset\("(\w+)"', cpp))
+declared = set(re.findall(r"^    property \w+ (\w+)", QML["main.qml"], re.M))
+check("the page has every property the program sets", set_by_program <= declared, set_by_program - declared)
+pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {"%s-%s.png" % (n, d) for n in ("home", "settings", "log", "previous", "next", "play", "pause") for d in ("night", "day")} | {"sign%d.png" % i for i in range(1, 17)}
+check("every picture is there", pics <= set(os.listdir(os.path.join(HERE, "qml", "icons"))), pics - set(os.listdir(os.path.join(HERE, "qml", "icons"))))
+
+app = QGuiApplication([])
+for f in ("C:/Windows/Fonts/segoeui.ttf",):
+    if os.path.exists(f): QFontDatabase.addApplicationFont(f)
+app.setFont(QFont("Segoe UI"))
+view = QQuickView()
+warnings = []
+view.engine().warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+view.setResizeMode(QQuickView.SizeRootObjectToView)
+view.setColor(QColor("#304050"))
+view.resize(768, 1024)
+view.setSource(QUrl.fromLocalFile(os.path.join(HERE, "qml", "main.qml")))
+root = view.rootObject()
+check("it loads", root is not None, [e.toString() for e in view.errors()])
+commands, fingers, full = [], [], []
+root.command.connect(lambda a, b: commands.append((a, b)))
+root.finger.connect(lambda *a: fingers.append(a))
+root.fullScreenAsked.connect(lambda: full.append(1))
+view.show()
+
+
+def put(**k):
+    for n, v in k.items(): assert root.setProperty(n, v), n
+
+
+def shot(name):
+    loop = QEventLoop(); QTimer.singleShot(120, loop.quit); loop.exec()
+    im = view.grabWindow(); im.save(os.path.join(OUT, name + ".png")); return im
+
+
+FULL = dict(safeX=10, safeY=56, safeWidth=748, safeHeight=856, freeY=56, layoutState=4)
+lines = "\n".join("[aa] stage: TLS handshake, line %d of the log with some words in it that make it long enough to wrap around" % i for i in range(24))
+put(version="0.1.0", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot.", lines=lines, dark=1, identity=3, **FULL)
+shot("0-no-certificate")
+put(identity=2, stick=1); shot("0-bad-certificate")
+put(identity=1, stockApp=1); shot("1-waiting")
+
+
+def tap(x, y): QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+
+
+def find(label, item=None):
+    """the middle of a text on the page"""
+    item = item or root
+    for c in item.childItems():
+        if not c.isVisible(): continue
+        if c.property("text") == label:
+            p = c.mapToScene(QPointF(c.width() / 2, c.height() / 2)); return int(p.x()), int(p.y())
+        r = find(label, c)
+        if r: return r
+
+
+def leaf(n): tap(10 + 748 * (2 * n + 1) // 6, 56 + 856 - 50); return root.property("leaf")
+
+
+check("the bar opens the settings", leaf(1) == 1); shot("2-settings")
+for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Night", (6, 2)), ("Cable only", (8, 0)), ("Off", (7, 0))):
+    commands.clear(); at = find(label)
+    if at: tap(*at)
+    check("the button \"%s\"" % label, commands == [want], (at, commands))
+put(dark=0); shot("2-settings-day"); put(dark=1)
+check("and the log", leaf(2) == 2); shot("3-log")
+check("and home", leaf(0) == 0)
+commands.clear(); at = find("Try again"); tap(*at) if at else 0; check("the button \"Try again\"", commands == [(1, 0)], commands)
+put(connected=1); put(stage=1); put(stage=3, head="Waiting for the phone's consent"); shot("4-connecting")
+put(stage=8, head="It did not work", detail="The phone did not accept the certificate from your USB stick. The log has its answer."); shot("5-failed")
+put(detail="The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again."); shot("5-silent")
+put(stage=6, head="Android Auto", detail="", phone="A phone", guiding=1, sign=2, distance="350 m", turn="Turn left onto a street with quite a long name in the old town", songTitle="A song with a long name that does not fit", songArtist="Somebody", playing=1); shot("6-left")
+commands.clear(); at = find("Back to Android Auto"); tap(*at) if at else 0; check("back to Android Auto", commands == [(2, 0)], commands)
+commands.clear(); tap(10 + 748 - 24 - 16 - 126, 56 + 856 - 116 - 62); tap(10 + 748 - 24 - 16 - 42, 56 + 856 - 116 - 62); check("pause and next", commands == [(10, 85), (10, 87)], commands)
+put(dark=0); shot("6-left-day"); put(dark=1)
+put(videoBad=2); shot("7-left-alone"); commands.clear(); at = find("Try anyway"); tap(*at) if at else 0; check("the decoder all the same", commands == [(9, 0)], commands); put(videoBad=0)
+put(projecting=1); im = shot("4-projecting")
+check("black under the picture, see-through outside", im.pixelColor(384, 500) == QColor("black") and im.pixelColor(384, 1000) == QColor("#304050"), im.pixelColor(384, 1000).name())
+check("no text is left there", find("AAProdigy") is None)
+dev = QTest.createTouchDevice()
+t = QTest.touchEvent(view, dev); t.press(1, QPoint(10 + 374, 56 + 428)); t.commit()
+t = QTest.touchEvent(view, dev); t.move(1, QPoint(10 + 374, 56 + 428)); t.press(2, QPoint(10, 56)); t.commit()
+t = QTest.touchEvent(view, dev); t.move(1, QPoint(10 + 187, 56 + 428)); t.move(2, QPoint(10, 56)); t.commit()
+t = QTest.touchEvent(view, dev); t.release(1, QPoint(10 + 187, 56 + 428)); t.move(2, QPoint(10, 56)); t.commit()
+t = QTest.touchEvent(view, dev); t.release(2, QPoint(10, 56)); t.commit()
+kinds = [(f[0],) + f[2:] for f in fingers]             # this Qt also tells of fingers that have not moved
+check("two fingers", [k for k in kinds if k[0] < 2] == [(0, 5000, 5000), (0, 0, 0), (1, 2500, 5000), (1, 0, 0)] and set(kinds) - {(2, 5000, 5000), (2, 0, 0)} >= {(2, 2500, 5000), (3, 0, 0)}
+      and {f[1] for f in fingers if f[0] == 0} == {1, 2} and all(0 <= f[2] <= 10000 and 0 <= f[3] <= 10000 for f in fingers), fingers)
+fingers.clear(); put(mouseOnly=1)
+QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, QPoint(384, 484)); QTest.mouseMove(view, QPoint(197, 484)); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, QPoint(197, 484))
+check("a mouse", [f[0] for f in fingers] == [0, 2, 3, 1] and fingers[0][2:] == (5000, 5000), fingers)
+put(videoBad=1); shot("8-no-picture"); put(videoBad=0)
+put(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3); shot("9-home-both")
+tap(384, 560); check("a tap on the home screen asks for full screen", full == [1])
+commands.clear(); tap(8 + 748 - 28 - 210, 499 + 397 - 16 - 55); check("its previous button does not", commands == [(10, 88)] and full == [1], (commands, full))
+put(songTitle=""); shot("9-home-turn"); put(guiding=0, songTitle="A song"); shot("9-home-song"); put(songTitle=""); shot("9-home-live")
+put(stage=0, projecting=0, connected=0, phone="", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot."); shot("9-home-waiting")
+put(identity=3); shot("9-home-no-certificate")
+rescue = QQuickView(); rescue.setResizeMode(QQuickView.SizeRootObjectToView); rescue.resize(768, 1024)
+rescue.setSource(QUrl.fromLocalFile(os.path.join(HERE, "qml", "Rescue.qml")))
+r = rescue.rootObject()
+check("the plain page loads, and has the signals", r is not None and all(hasattr(r, s) for s in ("command", "finger", "fullScreenAsked")))
+for n, v in dict(FULL, head="Connect your phone", detail="Plug it in").items(): r.setProperty(n, v)
+rescue.show(); loop = QEventLoop(); QTimer.singleShot(120, loop.quit); loop.exec(); rescue.grabWindow().save(os.path.join(OUT, "10-rescue.png"))
+check("no complaints from Qt", not warnings, warnings)
+sys.exit("FAILED: %s" % fails if fails else 0)

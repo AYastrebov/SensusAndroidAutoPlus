@@ -1,0 +1,137 @@
+/* unit.h - what the files that talk to the unit share. Everything here is C; the window is C++ (shell.cpp). */
+#pragma once
+#include <ihu/ihu.h>
+#include "util.h"
+#include "aa.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define APP_FOLDER L"AAProdigy"                        /* on a USB stick, and in the log folder all apps share */
+
+/* ---- log.c ---- */
+void log_start(const wchar_t *program);                /* L"view": data\logs\view-NNNN.log, and view.log in the shared folder */
+void log_flush(void);                                  /* what has been logged so far is on the disk when this comes back; waits half a second at most */
+void log_run(void);                                    /* the thread that writes it, and copies all of them to a USB stick */
+void log_line(int level, const char *f, ...);          /* AA_ERROR, AA_INFO, AA_DETAIL; from any thread, never waits for the disk */
+#define LOGE(...) log_line(AA_ERROR, __VA_ARGS__)
+#define LOG(...) log_line(AA_INFO, __VA_ARGS__)
+#define LOGD(...) log_line(AA_DETAIL, __VA_ARGS__)
+int log_tail(char *out, int cap, int lines);           /* the last lines that matter, for the screen */
+extern volatile unsigned log_count;                    /* grows with each of them */
+void log_sample(const u8 *p, u32 n);                   /* the first megabytes of the pictures' stream, as a file beside the log */
+extern volatile int log_stick;                         /* 1: a stick is in, and the logs are on it */
+extern const wchar_t *g_data;                          /* "...\0x000000DA\data\" */
+extern const wchar_t *g_app;                           /* "...\0x000000DA\app\": where the app and its built-in certificate sit */
+
+typedef struct { int cs[8]; } lock;                    /* CRITICAL_SECTION */
+#define lock_init(l) InitializeCriticalSection(l)
+#define lock_in(l) EnterCriticalSection(l)
+#define lock_out(l) LeaveCriticalSection(l)
+HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stack, int priority);     /* 251: normal; smaller is more urgent */
+void *dll_function(HANDLE dll, const char *name);      /* with a line in the log if it is not there */
+HANDLE dll_load(const char *name);
+extern void *(*copy_fast)(void *, const void *, size_t);    /* the unit's own memcpy */
+
+/* ---- settings.c ---- */
+typedef struct {
+  int resolution;                                      /* 480, 720 or 1080 */
+  int fps, size;                                       /* size of what is shown, in percent */
+  int mic, night;                                      /* night 0: as the car, 1: day, 2: night */
+  int hide_clock, unacked, right_hand_drive;
+  int take_over;                                       /* 1: put a phone into accessory mode ourselves, 0: leave that to the car's own app */
+  int radio_guidance;                                  /* 1: try to speak over the radio */
+  int sample;                                          /* 1: the start of the pictures is kept beside the log, for looking at it on a PC */
+  int full_w, full_h;                                  /* the full-screen place, as last seen */
+  int wireless;                                        /* 1: look for the phone on Wi-Fi as well */
+  int protocol;                                        /* version 1.x is asked for */
+  char bluetooth[20], phone_address[20];
+} settings;
+extern settings g_set;
+void settings_load(void);
+void settings_save(void);
+int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
+
+/* ---- usb.c ---- */
+void usb_start(void);
+void usb_retry(void);                                  /* the user wants another try */
+void usb_wake(void);                                   /* there is something to send */
+
+/* ---- net.c: the same without a cable; firewall.c, permit.cpp: the leave for it ---- */
+int firewall_permit(int port);
+int permit_ask(const char *host);
+int net_find(char *text, int cap);
+int net_open(void);
+int net_read(u8 *p, int cap, u32 ms);
+int net_write(const u8 *p, int len);
+void net_close(void);
+
+/* ---- session.c: the protocol core and everything it is connected to ---- */
+void session_start(void);                              /* once */
+void session_identity(void);                           /* reads the certificate and key: at the start, and when a stick has brought them */
+int session_ready(void);                               /* 1: they are there and fit together */
+int session_crossed(void);                             /* 1: before the session was up, bytes came that were not meant for it, or some were missing */
+int session_silent(void);                              /* 1: over Wi-Fi it took the connection and never answered */
+int session_built_in(void);                            /* 1: the built-in certificate is in use, 0: your own from a stick */
+void session_smaller(void);                            /* the decoder cannot do it at this size: 480p from now on, and once more */
+void session_open(int wireless);                             /* a phone is at the other end */
+void session_feed(const u8 *p, u32 n);
+int session_out(u8 *p, int cap);
+void session_tick(void);
+void session_drop(const char *why);
+int session_stage(void);
+void session_bye(void);
+void session_video_done(int frames);
+void session_audio_focus(int state, int by_itself);
+void session_mic(const short *pcm, int samples);
+void session_driving(int restricted);
+void session_night(int night);
+void session_key(int code);                            /* down and up */
+void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
+void session_show(void);
+void session_video_again(void);
+void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
+void session_screen(int ours);                         /* the picture can be seen */
+
+enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, dark, sign, guiding, playing;
+                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], phone[120]; } ui_state;
+void session_ui(ui_state *u);
+void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
+void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
+
+/* ---- video.c ---- */
+void video_start(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream; once per session */
+void video_push(const u8 *p, u32 n, u32 ts, int config);
+void video_stop(void);
+void video_check(void);                                /* at the start: did the last run end while the decoder was being opened? Then it is left alone */
+void video_dare(void);                                 /* until the user wants it all the same */
+extern volatile unsigned video_pictures;               /* how many have been decoded */
+/* the newest picture: planes of w x h bytes and w/2 x h/2 pairs; 0: none. Drawing thread only; it stays valid until the next call. */
+const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);
+
+/* ---- screen.c ---- */
+int screen_start(void);
+void screen_place(int x, int y, int w, int h);
+void screen_draw(void);
+extern volatile unsigned screen_drawn;
+
+/* ---- sound.c, mic.c ---- */
+void sound_start(void);
+void sound_data(int stream, const u8 *p, u32 n);
+void sound_stream(int stream, int on);
+void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
+void sound_quiet(void);                                /* the session is over */
+extern volatile int sound_ours;
+int sound_mic(int on);                                 /* asks the car for its microphone, or gives it back; 1: it is ours */
+void mic_start(void);
+void mic_open(int on);
+
+/* ---- car.c ---- */
+void car_start(void);
+void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
+extern volatile int car_stock_app;
+void *qvi(const char *name);                           /* a function of QtVictoriaIF.dll */
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,273 @@
+// AAProdigy - the pages around the phone's picture, and the fingers on it, in the look of OpenAuto Prodigy. The program draws the
+// picture itself, over everything here (src/screen.c), and sets the properties below from what it knows (src/shell.cpp).
+import QtQuick 2.0
+
+Item {
+    id: plane
+    width: 768; height: 1024
+
+    // ---- set by the program ----
+    property int safeX: 0
+    property int safeY: 0
+    property int safeWidth: 0
+    property int safeHeight: 0
+    property int freeY: 0                          // on the home screen a banner of the unit covers what is above
+    property int layoutState: 0                    // 3: a place on the home screen, 4: full screen
+    property int mouseOnly: 0
+    property int stage: 0                          // 1 to 6: how far the connection is, 7 ended, 8 failed
+    property int got: 0                            // the last step reached, kept when it fails there
+    property int connected: 0
+    property int projecting: 0
+    property int videoBad: 0                       // 1: the decoder does not work, 2: it is left alone until the user wants it
+    property int stockApp: 0
+    property int stick: 0
+    property int identity: 0                       // 1: the certificate is good, 2: it cannot be used, 3: there is none, 0: not looked yet
+    property bool lacking: identity > 1
+    property int dark: 1                           // the car's own colours
+    property int guiding: 0
+    property int sign: 0
+    property int playing: 0
+    property string head: ""
+    property string detail: ""
+    property string turn: ""
+    property string distance: ""
+    property string songTitle: ""
+    property string songArtist: ""
+    property string phone: ""
+    property string lines: ""
+    property string version: ""
+    property int resolution: 720
+    property int fps: 30
+    property int size: 100
+    property int night0: 0
+    property int mic: 1
+    property int wireless: 1
+
+    signal fullScreenAsked()
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key
+    signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
+
+    property bool full: layoutState === 4
+    property bool showing: full && projecting === 1 && videoBad === 0
+    property int leaf: 0                           // 0 home, 1 settings, 2 log
+    onStageChanged: { if (stage < 7) got = stage; }
+    onConnectedChanged: { if (!connected) got = 0; }
+    onShowingChanged: { if (showing) leaf = 0; }
+
+    // ---- the colours of Prodigy's own theme ----
+    property bool night: night0 === 0 ? dark === 1 : night0 === 2
+    property color back: night ? "#12131c" : "#fcf8ff"
+    property color card: night ? "#1f1f28" : "#efecfa"
+    property color highest: night ? "#34343e" : "#dcd9ea"
+    property color ink: night ? "#e4e1ee" : "#1b1b24"
+    property color soft: night ? "#c6c4d9" : "#464556"
+    property color primary: night ? "#c1c1ff" : "#3531e0"
+    property color wrong: night ? "#ffb4ab" : "#ba1a1a"
+
+    Rectangle {                                    // everything outside of the app's place stays see-through
+        x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
+        color: plane.showing ? "black" : plane.back
+    }
+
+    // ---- the phone's picture: only the fingers on it ----
+    Item {
+        id: glass
+        visible: plane.showing
+        x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
+        function tell(kind, id, x, y) {
+            plane.finger(kind, id, Math.round(x * 10000 / Math.max(1, width)), Math.round(y * 10000 / Math.max(1, height)));
+        }
+        MultiPointTouchArea {
+            anchors.fill: parent
+            enabled: plane.showing && plane.mouseOnly === 0
+            minimumTouchPoints: 1; maximumTouchPoints: 5
+            onPressed: { for (var i = 0; i < touchPoints.length; i++) glass.tell(0, touchPoints[i].pointId, touchPoints[i].x, touchPoints[i].y); }
+            onUpdated: {
+                for (var i = 0; i < touchPoints.length; i++) glass.tell(2, touchPoints[i].pointId, touchPoints[i].x, touchPoints[i].y);
+                glass.tell(3, 0, 0, 0);
+            }
+            onReleased: { for (var i = 0; i < touchPoints.length; i++) glass.tell(1, touchPoints[i].pointId, touchPoints[i].x, touchPoints[i].y); }
+            onCanceled: { for (var i = 0; i < touchPoints.length; i++) glass.tell(1, touchPoints[i].pointId, touchPoints[i].x, touchPoints[i].y); }
+        }
+        MouseArea {
+            anchors.fill: parent
+            enabled: plane.showing && plane.mouseOnly === 1
+            visible: enabled
+            onPressed: glass.tell(0, 0, mouse.x, mouse.y)
+            onPositionChanged: { glass.tell(2, 0, mouse.x, mouse.y); glass.tell(3, 0, 0, 0); }
+            onReleased: glass.tell(1, 0, mouse.x, mouse.y)
+            onCanceled: glass.tell(1, 0, 0, 0)
+        }
+    }
+
+    // ---- on the home screen of the car ----
+    Item {
+        id: tile
+        visible: plane.layoutState === 3
+        x: plane.safeX + 28; y: plane.freeY + 16; width: plane.safeWidth - 56; height: plane.safeY + plane.safeHeight - plane.freeY - 32
+        property bool live: plane.stage === 6
+        property bool song: live && plane.songTitle !== ""
+        MouseArea { anchors.fill: parent; onClicked: plane.fullScreenAsked() }
+        Turn { visible: tile.live && plane.guiding === 1; width: parent.width; height: tile.song ? parent.height - 130 : parent.height; large: 60 }
+        Column {
+            visible: !(tile.live && plane.guiding === 1)
+            width: parent.width; spacing: 10
+            y: ((tile.song ? parent.height - 130 : parent.height) - height) / 2
+            Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: 40; font.bold: true; color: plane.ink; textFormat: Text.PlainText
+                   text: tile.live ? "Android Auto" : plane.lacking ? "One thing is missing" : plane.head }
+            Text { width: parent.width; visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight; font.pixelSize: 26; color: plane.soft; textFormat: Text.PlainText
+                   text: tile.live ? "Tap to open it" + (plane.phone !== "" ? ". " + plane.phone : "") : plane.lacking ? "Tap to see what" : plane.detail }
+        }
+        Song { visible: tile.song; anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+               height: 110 }
+    }
+
+    // ---- in full screen, as long as there is no picture ----
+    Item {
+        id: page
+        visible: plane.full && !plane.showing
+        x: plane.safeX + 24; y: plane.safeY + 20; width: plane.safeWidth - 48; height: plane.safeHeight - 20 - 116
+
+        // -- home --
+        Item {
+            anchors.fill: parent
+            visible: plane.leaf === 0
+            Card {
+                id: status
+                width: parent.width; height: plane.lacking ? parent.height : 416
+                Rectangle {
+                    id: badge
+                    x: 28; y: 28; width: 112; height: 112; radius: 24; color: "#5050f8"
+                    Image { anchors.centerIn: parent; width: 88; height: 88; source: "icons/android-on.png" }
+                }
+                Column {
+                    anchors { left: badge.right; leftMargin: 24; right: parent.right; rightMargin: 24; verticalCenter: badge.verticalCenter }
+                    Text { text: plane.phone !== "" && plane.connected ? plane.phone : "Android Auto"; textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 24 }
+                    Text {
+                        width: parent.width; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; textFormat: Text.PlainText
+                        text: plane.identity === 3 ? "No certificate could be loaded" : plane.identity === 2 ? "Your certificate cannot be used"
+                            : plane.videoBad ? "Connected, but there is no picture" : plane.stage === 6 && plane.projecting === 0 ? "Android Auto is connected" : plane.head
+                        color: plane.stage === 8 || plane.lacking || plane.videoBad ? plane.wrong : plane.ink; font.pixelSize: 36; font.bold: true
+                    }
+                }
+                Text {
+                    x: 28; y: 160; width: parent.width - 56; height: 104; visible: !plane.lacking
+                    wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; textFormat: Text.PlainText
+                    text: plane.videoBad === 2 ? "The last run ended while the car's video decoder was starting, so it is left alone. Try it only when parked."
+                        : plane.videoBad ? "The car's video decoder could not be used. The log says at which step." : plane.detail
+                    color: plane.soft; font.pixelSize: 25
+                }
+                Row {                              // how far the connection is
+                    x: 28; y: 268; spacing: 8; visible: !plane.lacking
+                    Repeater {
+                        model: ["Link", "Hello", "Secure", "Consent", "Setup", "Open", "Run"]
+                        Item {
+                            width: (status.width - 56 - 48) / 7; height: 32
+                            property int reached: plane.stage === 6 ? 7 : Math.max(plane.got, plane.connected)
+                            Rectangle {
+                                id: bar
+                                width: parent.width; height: 6; radius: 3
+                                property bool here: index === parent.reached && plane.connected > 0 && plane.stage < 7
+                                color: index < parent.reached || (index === 0 && plane.connected) ? "#5050f8" : here ? plane.primary : plane.highest
+                                SequentialAnimation on opacity {
+                                    running: bar.here && page.visible; loops: Animation.Infinite
+                                    onRunningChanged: { if (!running) bar.opacity = 1; }
+                                    NumberAnimation { from: 1; to: 0.3; duration: 700 }
+                                    NumberAnimation { from: 0.3; to: 1; duration: 700 }
+                                }
+                            }
+                            Text { y: 10; text: modelData; color: plane.soft; font.pixelSize: 20 }
+                        }
+                    }
+                }
+                Row {
+                    x: 28; y: 322; spacing: 16; visible: !plane.lacking
+                    Press { visible: plane.videoBad === 2; width: 300; strong: true; label: "Try anyway"; onHit: plane.command(9, 0) }
+                    Press { visible: plane.stage === 6 && plane.projecting === 0 && plane.videoBad === 0; width: 360; strong: true; label: "Back to Android Auto"; onHit: plane.command(2, 0) }
+                    Press { width: 240; strong: plane.stage > 6; label: "Try again"; onHit: plane.command(1, 0) }
+                }
+                Column {                           // the one thing the user has to bring
+                    visible: plane.lacking
+                    x: 28; y: 176; width: parent.width - 56; spacing: 18
+                    Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.ink; font.pixelSize: 26
+                           text: plane.identity === 2 ? "The two certificate files you put on the USB stick do not belong together, or are damaged. The log says more."
+                                                      : "The built-in certificate could not be loaded. The app file may be damaged; reinstalling it should help. The log says more." }
+                    Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 26; lineHeight: 1.25; textFormat: Text.PlainText
+                           text: plane.identity === 2 ? "Take those two files off the stick to fall back to the built-in certificate, or replace them with a matching headunit.crt and headunit.key."
+                                                      : "Android Auto+ ships with a certificate, so normally you need bring nothing. To use your own instead, put a matching headunit.crt and headunit.key in a folder named AAProdigy on a USB stick." }
+                    Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24
+                           text: plane.stick ? "A stick is in, and the logs have been copied to it." : "No stick is in at the moment." }
+                }
+            }
+            Card {
+                id: way
+                visible: !plane.lacking && plane.stage === 6 && plane.guiding === 1
+                anchors { top: status.bottom; topMargin: 16 }
+                width: parent.width; height: 150
+                Turn { x: 24; width: parent.width - 48; height: parent.height }
+            }
+            Card {
+                visible: !plane.lacking && plane.stage === 6 && plane.songTitle !== ""
+                anchors { bottom: parent.bottom }
+                width: parent.width; height: 124
+                Song { x: 24; width: parent.width - 40; height: parent.height }
+            }
+            Card {                                 // nothing connected: the two ways
+                visible: !plane.lacking && !plane.connected
+                anchors { top: status.bottom; topMargin: 16; bottom: parent.bottom }
+                width: parent.width; clip: true
+                Text { x: 28; y: 20; width: parent.width - 56; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
+                       text: "By cable: plug the phone in and unlock it." + " It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."
+                           + (plane.wireless ? "\n\nBy Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server." : "") }
+            }
+        }
+
+        // -- settings: they count from the next connection on --
+        Column {
+            visible: plane.leaf === 1
+            width: parent.width; spacing: 12
+            Text { text: "Settings"; color: plane.ink; font.pixelSize: 36; font.bold: true }
+            Choice { width: parent.width; name: "Connect by"; values: [0, 1]; texts: ["Cable only", "Cable or Wi-Fi"]; now: plane.wireless; what: 8 }
+            Choice { width: parent.width; name: "Picture"; hint: "Lower is lighter"; values: [480, 720, 1080]; texts: ["480p", "720p", "1080p"]; now: plane.resolution; what: 3 }
+            Choice { width: parent.width; name: "Per second"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; what: 4 }
+            Choice { width: parent.width; name: "Size"; values: [80, 100, 125]; texts: ["Small", "Normal", "Large"]; now: plane.size; what: 5 }
+            Choice { width: parent.width; name: "Colours"; values: [0, 1, 2]; texts: ["As the car", "Day", "Night"]; now: plane.night0; what: 6 }
+            Choice { width: parent.width; name: "Microphone"; values: [0, 1]; texts: ["Off", "On"]; now: plane.mic; what: 7 }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Changes count from the next connection on: Home, then Try again." }
+        }
+
+        // -- the last lines of the log --
+        Item {
+            visible: plane.leaf === 2
+            anchors.fill: parent
+            Text { id: logs; text: "Log"; color: plane.ink; font.pixelSize: 36; font.bold: true }
+            Text { anchors { right: parent.right; baseline: logs.baseline }
+                   text: "Android Auto+ " + plane.version + (plane.stick ? ", logs on the USB stick" : ""); color: plane.soft; font.pixelSize: 22 }
+            Card {
+                anchors { top: logs.bottom; topMargin: 12; bottom: parent.bottom }
+                width: parent.width; clip: true
+                Text { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
+                       text: plane.lines; textFormat: Text.PlainText; color: plane.soft; font.pixelSize: 18; wrapMode: Text.WrapAnywhere }
+            }
+        }
+    }
+
+    // ---- the bar at the bottom ----
+    Rectangle {
+        visible: page.visible
+        x: plane.safeX; y: plane.safeY + plane.safeHeight - 100; width: plane.safeWidth; height: 100
+        color: plane.card
+        Row {
+            anchors.fill: parent
+            Repeater {
+                model: ["home", "settings", "log"]
+                Item {
+                    width: plane.safeWidth / 3; height: 100
+                    Rectangle { anchors.centerIn: parent; width: 132; height: 72; radius: 36; color: plane.leaf === index ? plane.highest : "transparent" }
+                    Image { anchors.centerIn: parent; width: 48; height: 48; source: "icons/" + modelData + (plane.night ? "-night.png" : "-day.png") }
+                    MouseArea { anchors.fill: parent; onClicked: plane.leaf = index }
+                }
+            }
+        }
+    }
+}

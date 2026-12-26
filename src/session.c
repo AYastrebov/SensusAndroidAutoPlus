@@ -1,0 +1,280 @@
+/* session.c - one connection to a phone: the protocol core (core/aa.c) with the picture, the sound, the car and the screen tied to
+ * it. One lock is around the core; what it calls back only takes over what it is given. */
+#include "unit.h"
+
+static aa *core;
+static lock lk, ui_lk;
+static ui_state ui;
+static int restricted = 1, at_night, on_screen, crop_x, used_w, used_h, by_air;
+static u32 stats_at, started_at;
+static aa_counts before;
+
+/* ---- what the screen shows ---- */
+static void put(char *to, int cap, const char *t) { fmt(to, cap, "%s", t ? t : ""); }
+
+void ui_link(int connected, const char *head, const char *detail)
+{
+  lock_in(&ui_lk);
+  int news = !str_eq(ui.head, head);
+  ui.connected = connected;
+  put(ui.head, sizeof ui.head, head);
+  put(ui.detail, sizeof ui.detail, detail);
+  lock_out(&ui_lk);
+  if (news) LOG("[ui] %s%s%s", head, detail[0] ? ": " : "", detail);
+}
+
+void session_ui(ui_state *u)
+{
+  lock_in(&ui_lk);
+  ui.stock_app = car_stock_app;
+  ui.stick = log_stick;
+  ui.dark = at_night;
+  memcpy(u, &ui, sizeof ui);
+  lock_out(&ui_lk);
+}
+
+void ui_video_bad(int bad) { lock_in(&ui_lk); ui.video_bad = bad; lock_out(&ui_lk); }
+
+static int has(const char *t, const char *what)
+{
+  for (; *t; t++) { int i = 0; while (what[i] && t[i] == what[i]) i++; if (!what[i]) return 1; }
+  return 0;
+}
+
+static volatile int silent;                            /* over Wi-Fi: it took the connection and never answered */
+int session_silent(void) { return silent; }
+
+static void show_stage(int stage, const char *why)
+{
+  static const char *const heads[] = { "", "Greeting the phone", "Securing the connection", "Waiting for the phone's consent", "Telling the phone about this screen", "Opening the channels", "Android Auto" };
+  char d[260];
+  if (stage >= AA_VERSION && stage <= AA_RUNNING) { ui_link(1, heads[stage], stage == AA_VERSION ? "Look at the phone: it may ask for permission." : ""); goto out; }
+  if (stage == AA_ENDED) { ui_link(1, "Disconnected", why); goto out; }
+  if (stage != AA_FAILED) goto out;
+  if (has(why, "alert 4") || has(why, "authenti") || has(why, "certificate"))
+    fmt(d, sizeof d, "The phone did not accept the certificate from your USB stick. The log has its answer.");
+  else if (by_air && has(why, "no answer to our greeting")) {   /* its server is still busy with a visitor that has gone */
+    silent = 1;
+    fmt(d, sizeof d, "The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again.");
+  }
+  else fmt(d, sizeof d, "%s", why);
+  ui_link(1, "It did not work", d);
+out:
+  lock_in(&ui_lk);
+  ui.stage = stage;
+  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = 0;
+  lock_out(&ui_lk);
+}
+
+/* ---- called by the core, with its lock held ---- */
+static void on_log(void *c, int level, const char *t) { (void)c; log_line(level, "%s", t); }
+static u32 on_ms(void *c) { (void)c; return GetTickCount(); }
+static void on_wake(void *c) { (void)c; usb_wake(); }
+static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
+static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
+
+static void on_event(void *c, int e, int a, int b, const char *t)
+{
+  (void)c;
+  switch (e) {
+  case AA_EV_STAGE:
+    if (a == AA_ENDED || a == AA_FAILED) { video_stop(); sound_quiet(); mic_open(0); }
+    show_stage(a, t);
+    break;
+  case AA_EV_PHONE: lock_in(&ui_lk); put(ui.phone, sizeof ui.phone, t); lock_out(&ui_lk); break;
+  case AA_EV_VIDEO: LOG("[session] the picture %s", a ? "starts" : "stops"); lock_in(&ui_lk); ui.projecting = a; lock_out(&ui_lk); break;
+  case AA_EV_VIDEO_FOCUS:
+    LOG("[session] %s", a ? "the phone wants the screen" : "the user leaves Android Auto");
+    if (a) aa_video_focus(core, on_screen); else { aa_video_focus(core, 0); lock_in(&ui_lk); ui.projecting = 0; lock_out(&ui_lk); }
+    break;
+  case AA_EV_AUDIO: sound_stream(a, b); break;
+  case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
+  case AA_EV_MIC: mic_open(a); break;
+  case AA_EV_TURN: lock_in(&ui_lk); put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; if (!b) ui.distance[0] = 0; lock_out(&ui_lk); break;
+  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); lock_out(&ui_lk); break;
+  case AA_EV_SONG: lock_in(&ui_lk); if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
+  case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
+  }
+}
+
+/* ---- the identity: a certificate with its key, which the user brings on a stick (log.c, take_from) ----
+ * A phone talks to nobody without one that the authority behind Android Auto has signed, so none is made here and none is in the package. */
+static int identity_from(const wchar_t *dirp, const wchar_t *cert, const wchar_t *key)     /* ID_... */
+{
+  wchar_t a[320], b[320];
+  DWORD an = 0, bn = 0;
+  wsprintfW(a, L"%s%s", dirp, cert);
+  wsprintfW(b, L"%s%s", dirp, key);
+  if (!ihu_file_exists(a) || !ihu_file_exists(b)) return ID_MISSING;
+  u8 *c = ihu_read_file(a, &an), *k = ihu_read_file(b, &bn);
+  int ok = c && k && !aa_identity(core, c, an, k, bn);
+  if (c) ihu_free(c);
+  if (k) { memset(k, 0, bn); ihu_free(k); }
+  return ok ? ID_GOOD : ID_UNUSABLE;
+}
+
+static volatile int identity_news = 1, built_in;
+void session_identity(void) { identity_news = 1; }
+int session_built_in(void) { return built_in; }
+int session_ready(void)                                /* only while there is no session, and always on the thread of usb.c */
+{
+  static int state;
+  if (identity_news) {
+    identity_news = 0;
+    touch_stack(40);
+    state = ID_MISSING; built_in = 0;
+    if (core) {
+      state = identity_from(g_data, L"user-cert.pem", L"user-key.pem");   /* your own, brought on a stick, comes first */
+      if (state == ID_MISSING) { state = identity_from(g_app, L"default-cert.pem", L"default-key.pem"); built_in = state == ID_GOOD; }
+    }
+    LOG("[id] identity: %s", state == ID_GOOD ? (built_in ? "the built-in certificate is in use" : "your own certificate from the stick is in use")
+        : state == ID_MISSING ? "none could be loaded, not even the built-in one" : "your certificate from the stick cannot be used, see above (take it off the stick to fall back to the built-in one)");
+    lock_in(&ui_lk); ui.identity = state; lock_out(&ui_lk);
+  }
+  return state == ID_GOOD;
+}
+
+void random_bytes(u8 *out, u32 n)
+{
+  int ok = CeGenRandom(n, out);
+  u32 t = GetTickCount();
+  for (u32 i = 0; i < n && i < 4; i++) out[i] ^= (u8)(t >> 8 * i);
+  if (!ok) LOGE("[id] the unit gives no random numbers, error %u: the connection is not safe from others", GetLastError());
+}
+
+/* the compiler does not probe large frames and Windows CE commits a stack page by page: touch them in order */
+__attribute__((noinline)) void touch_stack(int pages)
+{
+  char page[3800];
+  page[0] = page[3799] = (char)pages;
+  __asm__ volatile("" : : "r"(page) : "memory");       /* or the compiler keeps only the two bytes */
+  if (pages > 1) touch_stack(pages - 1);
+  __asm__ volatile("" : : "r"(page) : "memory");       /* not a tail call */
+}
+
+/* ---- the connection ---- */
+void session_start(void)
+{
+  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms };
+  lock_init(&lk);
+  lock_init(&ui_lk);
+  core = aa_new(&host, ihu_alloc, ihu_free);
+  if (!core) LOGE("[session] no memory");
+}
+
+void session_open(int wireless)
+{
+  static aa_config c;
+  int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280;
+  touch_stack(40);
+  by_air = wireless; silent = 0;
+  used_h = h;
+  used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
+  if (used_w > w) used_w = w;
+  memset(&c, 0, sizeof c);
+  c.width = w; c.height = h; c.fps = g_set.fps;
+  c.margin_w = w - used_w; c.margin_h = 0;
+  crop_x = c.margin_w / 2;
+  c.dpi = 160 * used_w * g_set.size / (g_set.full_w * 100);
+  c.touch_w = used_w; c.touch_h = used_h;
+  c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
+  c.right_hand_drive = g_set.right_hand_drive; c.mic = g_set.mic; c.hide_clock = g_set.hide_clock;
+  c.protocol = g_set.protocol;
+  put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
+  put(c.name, sizeof c.name, "Android Auto+");
+  put(c.version, sizeof c.version, APP_VERSION);
+  random_bytes(c.seed, 32);
+  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from x %d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, g_set.full_w, g_set.full_h, c.dpi);
+  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
+  video_start(w, h, crop_x, 0, used_w, used_h);
+  lock_in(&lk);
+  started_at = stats_at = GetTickCount();
+  memset(&before, 0, sizeof before);
+  aa_start(core, &c);
+  aa_driving(core, restricted ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE);
+  aa_night(core, at_night);
+  aa_video_focus(core, on_screen);
+  lock_out(&lk);
+}
+
+void session_feed(const u8 *p, u32 n) { lock_in(&lk); aa_feed(core, p, n); lock_out(&lk); }
+int session_out(u8 *p, int cap) { lock_in(&lk); int n = aa_next_out(core, p, cap); lock_out(&lk); return n; }
+void session_drop(const char *why) { lock_in(&lk); aa_drop(core, why); lock_out(&lk); }
+void session_bye(void) { lock_in(&lk); aa_bye(core); lock_out(&lk); }
+int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
+int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
+void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
+void session_audio_focus(int state, int by_itself) { lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
+void session_mic(const short *pcm, int samples) { lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
+void session_driving(int r) { restricted = r; if (!core) return; lock_in(&lk); aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
+void session_night(int n) { at_night = n; if (!core) return; lock_in(&lk); aa_night(core, n); lock_out(&lk); }
+void session_key(int code) { lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
+void session_screen(int ours)
+{
+  if (ours == on_screen) return;
+  on_screen = ours;
+  lock_in(&lk); aa_video_focus(core, ours); lock_out(&lk);
+}
+
+void session_video_again(void)                         /* a decoder that starts anew needs a whole picture: the phone sends one when it gets the screen */
+{
+  lock_in(&lk);
+  if (on_screen) { aa_video_focus(core, 0); aa_video_focus(core, 1); }
+  lock_out(&lk);
+}
+
+void session_smaller(void)
+{
+  if (g_set.resolution == 480) return;
+  LOGE("[session] no picture at %d lines: 480 from now on, and the phone is asked once more", g_set.resolution);
+  g_set.resolution = 480;
+  settings_save();
+  usb_retry();
+}
+
+void session_show(void)                                /* back, after the user has left Android Auto in the phone's menu */
+{
+  LOG("[session] back to Android Auto");
+  lock_in(&lk); aa_video_focus(core, 1); lock_out(&lk);
+}
+
+void session_tick(void)
+{
+  u32 now = GetTickCount();
+  lock_in(&lk);
+  aa_tick(core);
+  if (now - stats_at >= 5000 && aa_stage_of(core) >= AA_TLS) {
+    static unsigned decoded, drawn;
+    aa_counts c;
+    aa_get_counts(core, &c);
+    LOGD("[stats] %u s: in %u kB, out %u kB, frames %u; pictures: %u came (%u kB), %u decoded, %u drawn; sound %u/%u/%u kB, mic %u kB; touches %u; ping %u ms; waiting to go out %u",
+         (now - started_at) / 1000, (c.in_bytes - before.in_bytes) >> 10, (c.out_bytes - before.out_bytes) >> 10, c.in_frames - before.in_frames, c.video_frames - before.video_frames,
+         (c.video_bytes - before.video_bytes) >> 10, video_pictures - decoded, screen_drawn - drawn, (c.audio_bytes[0] - before.audio_bytes[0]) >> 10, (c.audio_bytes[1] - before.audio_bytes[1]) >> 10,
+         (c.audio_bytes[2] - before.audio_bytes[2]) >> 10, (c.mic_bytes - before.mic_bytes) >> 10, c.touches, c.ping_ms, c.queued);
+    before = c; decoded = video_pictures; drawn = screen_drawn; stats_at = now;
+  }
+  lock_out(&lk);
+}
+
+/* ---- fingers ---- */
+#define FINGERS 10
+static struct { int used, id, x, y; } finger[FINGERS];
+void session_touch(int kind, int id, int x, int y)
+{
+  aa_point p[FINGERS];
+  int n = 0, at = -1, index = 0, others = 0;
+  if (session_stage() != AA_RUNNING) return;
+  lock_in(&lk);
+  for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;
+  if (kind == 0 && at < 0) for (int i = 0; i < FINGERS && at < 0; i++) if (!finger[i].used) { at = i; finger[i].used = 1; finger[i].id = id; }
+  if (kind != 3 && at < 0) { lock_out(&lk); return; }
+  if (kind != 3) { finger[at].x = x * used_w / 10000; finger[at].y = y * used_h / 10000; }
+  if (kind == 2) { lock_out(&lk); return; }            /* told with 3, all of them at once */
+  for (int i = 0; i < FINGERS; i++) if (finger[i].used) {
+    if (i == at) index = n; else others++;
+    p[n].id = i; p[n].x = finger[i].x; p[n].y = finger[i].y; n++;
+  }
+  if (n) aa_touch(core, kind == 3 ? AA_MOVE : kind == 0 ? (others ? AA_DOWN_MORE : AA_DOWN) : others ? AA_UP_ONE : AA_UP, kind == 3 ? 0 : index, p, n);
+  if (kind == 1) finger[at].used = 0;
+  lock_out(&lk);
+}

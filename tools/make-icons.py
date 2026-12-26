@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Draws assets/*.png, OpenAuto Prodigy's star on a rounded tile, and qml/icons/*.png, signs from its Material Symbols font (which is
+too large to put on the unit).  python tools/make-icons.py <folder of openauto-prodigy>. Needs pillow."""
+import os
+import sys
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SIZES = {"app_pane": (84, 56), "icon": (84, 56), "mini": (80, 54), "tile_icon": (176, 120)}      # canvas, drawing: 68 %, as Homebrew's
+NIGHT, DAY, ON = (228, 225, 238), (27, 27, 36), (234, 232, 255)                                   # Prodigy's on-surface, and on-primary-container
+SIGNS = ["straight:eb95", "left:eba6", "right:ebab", "slight-left:eba4", "slight-right:eb9a", "sharp-left:eba7", "sharp-right:ebaa", "u-left:eba1", "u-right:eba2",
+         "fork-left:eba0", "fork-right:ebac", "merge:eb98", "round-left:eb99", "round-right:eba3", "ferry:e532", "there:f06e"]      # the order of aa_sign, from 1
+PLAIN = ["home:e88a", "android:e859", "settings:e8b8", "log:ef42", "previous:e045", "play:e037", "pause:e034", "next:e044"]
+
+
+def fit(pic, canvas, size):
+    """the picture without its empty edges, its longer side `size`, in the middle: the unit scales the whole canvas"""
+    pic = pic.crop(pic.getchannel("A").getbbox())
+    k = size / max(pic.size)
+    pic = pic.resize((round(pic.width * k), round(pic.height * k)), Image.LANCZOS)
+    im = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    im.alpha_composite(pic, ((canvas - pic.width) // 2, (canvas - pic.height) // 2))
+    return im
+
+
+def main(prodigy):
+    star = Image.open(os.path.join(prodigy, "assets", "icons", "prodigy-1024.png")).convert("RGB").getchannel("R").point(lambda v: max(0, min(255, (v - 40) * 255 // 200)))
+    tile = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+    ImageDraw.Draw(tile).rounded_rectangle([0, 0, 1023, 1023], 190, fill=(80, 80, 248, 255))
+    tile.paste((255, 255, 255, 255), (0, 0), star)
+    for name, (canvas, size) in SIZES.items():
+        fit(tile, canvas, size).save(os.path.join(HERE, "assets", name + ".png"))
+    font = ImageFont.truetype(os.path.join(prodigy, "resources", "fonts", "MaterialSymbolsOutlined.ttf"), 384)
+    font.set_variation_by_axes([1, 0, 48, 500])
+    out = os.path.join(HERE, "qml", "icons")
+    os.makedirs(out, exist_ok=True)
+
+    def sign(code, colour, size, name):
+        mask = Image.new("L", (384, 384), 0)
+        ImageDraw.Draw(mask).text((192, 384), chr(int(code, 16)), 255, font, "ms")
+        im = Image.new("RGBA", (384, 384), colour + (0,))
+        im.putalpha(mask)
+        im.resize((size, size), Image.LANCZOS).save(os.path.join(out, name + ".png"))
+    for i, s in enumerate(SIGNS): sign(s.split(":")[1], ON, 96, "sign%d" % (i + 1))
+    for name, m in (("sign6", False), ("sign7", True)):      # the font's sharp turns look like a change of lanes: a corner with its arrow pointing back
+        mask = Image.new("L", (384, 384), 0)
+        d = ImageDraw.Draw(mask)
+        d.line([(252, 336), (252, 92), (120, 224)], 255, 32, "curve")
+        d.line([(104, 128), (104, 240), (216, 240)], 255, 32, "miter")
+        d.rectangle([88, 224, 119, 255], 255)
+        im = Image.new("RGBA", (384, 384), ON + (0,))
+        im.putalpha(ImageOps.mirror(mask) if m else mask)
+        im.resize((96, 96), Image.LANCZOS).save(os.path.join(out, name + ".png"))
+    for s in PLAIN:
+        name, code = s.split(":")
+        sign(code, NIGHT, 56, name + "-night"); sign(code, DAY, 56, name + "-day")
+        if name == "android": sign(code, ON, 96, name + "-on")
+
+
+main(sys.argv[1])
