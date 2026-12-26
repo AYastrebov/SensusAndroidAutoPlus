@@ -8,8 +8,8 @@
 #include "tls.h"
 
 enum { F_FIRST = 1, F_LAST = 2, F_CONTROL = 4, F_CRYPT = 8 };
-enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CHANNELS };
-static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback" };
+enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CH_SECOND, CH_SECOND_INPUT, CHANNELS };
+static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback", "second video", "second input" };
 
 /* channel 0, and any channel when the frame says "control" */
 enum { M_VERSION = 1, M_VERSION_ANSWER, M_TLS, M_AUTH, M_DISCOVER, M_SERVICES, M_OPEN, M_OPENED, M_CLOSE, M_PING = 11, M_PONG, M_NAV_ASK, M_NAV_FOCUS,
@@ -20,6 +20,10 @@ enum { I_REPORT = 0x8001, I_BIND, I_BOUND };
 enum { X_ASK = 0x8001, X_ANSWER, X_BATCH };            /* sensors */
 enum { SENSOR_NIGHT = 10, SENSOR_DRIVING = 13 };
 
+/* the last two are offered only when asked for */
+#define OURS(s, ch) ((ch) < ((s)->conf.second ? CHANNELS : CH_SECOND))
+#define STREAM(ch) ((ch) == CH_VIDEO || (ch) == CH_SECOND || ((ch) >= CH_MEDIA && (ch) <= CH_MIC))
+
 static const char *message_name(int ch, int control, int id)
 {
   static const char *const c[] = { "?", "version", "version answer", "TLS", "authentication", "service discovery", "services", "open channel", "channel opened", "close channel",
@@ -27,8 +31,8 @@ static const char *message_name(int ch, int control, int id)
     "car devices wanted", "car devices", "user switch", "battery", "calls possible", "user switch answer", "services update" };
   static const char *const m[] = { "setup", "start", "stop", "config", "ack", "microphone wanted", "microphone answer", "screen wanted", "screen focus" };
   if (ch == CH_CONTROL || control) return id < (int)(sizeof c / sizeof *c) ? c[id] : id == 0xFF ? "UNEXPECTED MESSAGE" : id == 0xFFFF ? "FRAMING ERROR" : "?";
-  if (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x8009 ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
-  if (ch == CH_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
+  if (STREAM(ch)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x8009 ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
+  if (ch == CH_INPUT || ch == CH_SECOND_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
   if (ch == CH_SENSOR) return id == X_ASK ? "sensor wanted" : id == X_ANSWER ? "sensor answer" : id == X_BATCH ? "sensor values" : "?";
   return "";
 }
@@ -57,6 +61,7 @@ struct aa {
   u8 plain[AA_FRAME_OUT];
   /* the channels */
   int session[CHANNELS];
+  int second_focus, second_started;
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
   int focus_wanted; u32 focus_at;
@@ -209,6 +214,7 @@ static void send_services(aa *s)
   pb_int(&w, 1, 3);                                    /* H.264 */
   pb_sub(&w, 4, &v);
   pb_int(&w, 5, 1);                                    /* also during a call */
+  if (c->second) { pb_int(&w, 6, 0); pb_int(&w, 7, 0); }        /* display 0, the main one */
   add_service(&all, CH_VIDEO, 3, &w);
 
   /* touches and keys */
@@ -218,7 +224,25 @@ static void send_services(aa *s)
   pb_init(&w, b, sizeof b);
   pb_packed(&w, 1, keys, sizeof keys / sizeof *keys);
   pb_sub(&w, 2, &v);
+  if (c->second) pb_int(&w, 5, 0);
   add_service(&all, CH_INPUT, 4, &w);
+
+  /* the second picture. A display needs an input of its own, here one without keys and touches */
+  if (c->second) {
+    pb_init(&v, b2, sizeof b2);
+    pb_int(&v, 1, 1); pb_int(&v, 2, 2);                /* 800x480, 30 */
+    pb_int(&v, 3, c->second_margin_w); pb_int(&v, 4, c->second_margin_h);
+    pb_int(&v, 5, c->second_dpi); pb_int(&v, 10, 3);
+    pb_init(&w, b, sizeof b);
+    pb_int(&w, 1, 3);
+    pb_sub(&w, 4, &v);
+    pb_int(&w, 6, 1); pb_int(&w, 7, c->second == AA_SECOND_CLUSTER ? 1 : 2);
+    if (c->second == AA_SECOND_NAVIGATION) pb_int(&w, 8, 65538);       /* the key that opens the navigation: what it shows first */
+    add_service(&all, CH_SECOND, 3, &w);
+    pb_init(&w, b, sizeof b);
+    pb_int(&w, 5, 1);
+    add_service(&all, CH_SECOND_INPUT, 4, &w);
+  }
 
   /* sensors */
   pb_init(&w, b, sizeof b);
@@ -327,13 +351,13 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     set_stage(s, AA_CHANNELS, 0);
     return;
   case M_OPEN: {
-    int service = (int)pb_get(p, n, 2, 0), known = ch > 0 && ch < CHANNELS;
+    int service = (int)pb_get(p, n, 2, 0), known = ch > 0 && OURS(s, ch);
     if (service != ch) say(s, AA_ERROR, "[aa] channel %d opened for service %d", ch, service);
     if (known) { s->ch[ch].open = 1; say(s, AA_INFO, "[aa] channel open: %s", channel_name[ch]); }
     if (known) send_int(s, ch, F_CONTROL | F_CRYPT, M_OPENED, 1, 0);
     return;
   }
-  case M_CLOSE: if (ch > 0 && ch < CHANNELS) { s->ch[ch].open = 0; say(s, AA_INFO, "[aa] channel closed: %s", channel_name[ch]); } return;
+  case M_CLOSE: if (ch > 0 && OURS(s, ch)) { s->ch[ch].open = 0; say(s, AA_INFO, "[aa] channel closed: %s", channel_name[ch]); } return;
   case M_PING: pb_u64(&w, 1, pb_get(p, n, 1, 0)); post(s, CH_CONTROL, 0, M_PONG, w.b, w.n); return;     /* pings go in the clear */
   case M_PONG: s->ping_open = 0; s->n.ping_ms = s->host.ms(s->host.ctx) - s->pinged; return;
   case M_NAV_ASK: pb_int(&w, 1, 2); send_pb(s, CH_CONTROL, M_NAV_FOCUS, &w); return;       /* the phone may guide */
@@ -365,6 +389,23 @@ static void ack(aa *s, int ch, int frames)
   send_pb(s, ch, S_ACK, &w);
 }
 void aa_video_done(aa *s, int frames) { if (live(s) && s->ch[CH_VIDEO].open && frames > 0) ack(s, CH_VIDEO, frames); }
+
+void aa_second_done(aa *s, int frames) { if (live(s) && s->ch[CH_SECOND].open && frames > 0) ack(s, CH_SECOND, frames); }
+
+static void send_second_focus(aa *s, int by_itself)
+{
+  u8 b[16]; pbw w;
+  if (!s->ch[CH_SECOND].open) return;
+  pb_init(&w, b, sizeof b);
+  pb_int(&w, 1, s->second_focus ? 4 : 2); pb_int(&w, 2, by_itself);    /* 4: shown, but nobody can touch it */
+  send_pb(s, CH_SECOND, S_VIDEO_FOCUS, &w);
+}
+void aa_second_focus(aa *s, int on)
+{
+  if (s->second_focus == on) return;
+  s->second_focus = on;
+  if (live(s) && s->second_started >= 0) send_second_focus(s, 1);
+}
 
 static void send_video_focus(aa *s, int by_itself)
 {
@@ -406,6 +447,8 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
       if (id == S_DATA) s->n.video_frames++;
       s->n.video_bytes += n;
       s->host.video(s->host.ctx, p, n, ts, id == S_CONFIG_DATA);
+    } else if (ch == CH_SECOND) {
+      if (s->host.second) s->host.second(s->host.ctx, p, n, ts, id == S_CONFIG_DATA);
     } else if (stream >= 0 && stream < AA_STREAMS) {
       s->n.audio_bytes[stream] += n;
       if (id == S_DATA) { s->host.audio(s->host.ctx, stream, p, n); ack(s, ch, 1); }
@@ -415,21 +458,24 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
   case S_SETUP:
     say(s, AA_INFO, "[aa] %s: setup, kind %d", channel_name[ch], (int)pb_get(p, n, 1, 0));
     pb_int(&w, 1, 2);                                  /* ready */
-    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : 4);
+    pb_int(&w, 2, ch == CH_VIDEO || ch == CH_SECOND ? s->conf.unacked : ch == CH_MIC ? 1 : 4);
     pb_int(&w, 3, 0);
     send_pb(s, ch, S_CONFIG, &w);
     if (ch == CH_VIDEO) { s->video_started = 0; send_video_focus(s, 0); }
+    if (ch == CH_SECOND) { s->second_started = 0; send_second_focus(s, 0); return; }     /* it alone does not make a session */
     if (s->stage == AA_CHANNELS) set_stage(s, AA_RUNNING, 0);
     return;
   case S_START:
     s->session[ch] = (int)pb_get(p, n, 1, 0);
     say(s, AA_INFO, "[aa] %s: start, session %d, setting %d", channel_name[ch], s->session[ch], (int)pb_get(p, n, 2, 0));
     if (ch == CH_VIDEO) { s->video_started = 1; event(s, AA_EV_VIDEO, 1, 0, 0); }
+    else if (ch == CH_SECOND) { s->second_started = 1; event(s, AA_EV_SECOND, 1, 0, 0); }
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 1, 0);
     return;
   case S_STOP:
     say(s, AA_INFO, "[aa] %s: stop", channel_name[ch]);
     if (ch == CH_VIDEO) { s->video_started = 0; event(s, AA_EV_VIDEO, 0, 0, 0); }
+    else if (ch == CH_SECOND) { s->second_started = 0; event(s, AA_EV_SECOND, 0, 0, 0); }
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 0, 0);
     return;
   case S_ACK: if (ch == CH_MIC) { s->mic_acked = 1; int k = (int)pb_get(p, n, 2, 1); s->mic_unacked = s->mic_unacked > k ? s->mic_unacked - k : 0; } return;
@@ -445,21 +491,21 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
     event(s, AA_EV_MIC, on, 0, 0);
     return;
   }
-  case S_VIDEO_ASK: {
+  case S_VIDEO_ASK: if (ch == CH_SECOND) { say(s, AA_INFO, "[aa] second video: asks for mode %d, reason %d", (int)pb_get(p, n, 2, 1), (int)pb_get(p, n, 3, 0)); send_second_focus(s, 0); return; } {
     int mode = (int)pb_get(p, n, 2, 1), reason = (int)pb_get(p, n, 3, 0);
     say(s, AA_INFO, "[aa] the phone %s, reason %d", mode == 1 || mode == 4 ? "wants the screen" : "gives the screen back", reason);
     event(s, AA_EV_VIDEO_FOCUS, mode == 1 || mode == 4, reason, 0);
     send_video_focus(s, 0);
     return;
   }
-  case S_THEME: if (ch == CH_VIDEO) send_int(s, ch, F_CRYPT, S_THEME_ANSWER, 1, 1); return;     /* its colours: taken note of */
+  case S_THEME: if (ch == CH_VIDEO || ch == CH_SECOND) send_int(s, ch, F_CRYPT, S_THEME_ANSWER, 1, 1); return;     /* its colours: taken note of */
   }
 }
 
-static void on_input(aa *s, int id, const u8 *p, u32 n)
+static void on_input(aa *s, int ch, int id, const u8 *p, u32 n)
 {
   (void)p; (void)n;
-  if (id == I_BIND) send_int(s, CH_INPUT, F_CRYPT, I_BOUND, 1, 0);
+  if (id == I_BIND) send_int(s, ch, F_CRYPT, I_BOUND, 1, 0);
 }
 
 static void on_sensor(aa *s, int id, const u8 *p, u32 n)
@@ -579,9 +625,9 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
 {
   if (n < 2) { say(s, AA_ERROR, "[aa] an empty message on channel %d", ch); return; }
   int id = p[0] << 8 | p[1];
-  int data = !control && (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) && (id == S_DATA || id == S_CONFIG_DATA || id == S_ACK);
+  int data = !control && STREAM(ch) && (id == S_DATA || id == S_CONFIG_DATA || id == S_ACK);
   p += 2; n -= 2;
-  if (ch >= CHANNELS) { say(s, AA_ERROR, "[aa] < channel %d, which is not ours: %x, %u bytes", ch, id, n); return; }
+  if (!OURS(s, ch)) { say(s, AA_ERROR, "[aa] < channel %d, which is not ours: %x, %u bytes", ch, id, n); return; }
   if (data ? s->told[ch]++ < 5 : id != M_PING && id != M_PONG) {
     char t[700];
     int raw = data || (ch == CH_CONTROL && (id == M_TLS || id == M_VERSION_ANSWER));
@@ -589,8 +635,8 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
     say(s, AA_DETAIL, "[aa] < %s: %s (%x), %u bytes: %s", channel_name[ch], message_name(ch, control, id), id, n, t);
   }
   if (ch == CH_CONTROL || control) on_control(s, ch, id, p, n);
-  else if (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) on_stream(s, ch, id, p, n);
-  else if (ch == CH_INPUT) on_input(s, id, p, n);
+  else if (STREAM(ch)) on_stream(s, ch, id, p, n);
+  else if (ch == CH_INPUT || ch == CH_SECOND_INPUT) on_input(s, ch, id, p, n);
   else if (ch == CH_SENSOR) on_sensor(s, id, p, n);
   else if (ch == CH_BLUETOOTH) on_bluetooth(s, id, p, n);
   else if (ch == CH_NAVIGATION) on_navigation(s, id, p, n);
@@ -621,7 +667,7 @@ static void on_frame(aa *s, int ch, int flags, u32 total, const u8 *p, u32 n)
 {
   char t[260];
   s->n.in_frames++;
-  if (ch >= CHANNELS) {
+  if (!OURS(s, ch)) {
     /* encrypted data must pass through TLS all the same, or everything after it is unreadable */
     say(s, AA_ERROR, "[aa] a frame for channel %d, which is not ours", ch);
     if (!s->tls_on) s->n.foreign++;
@@ -702,7 +748,7 @@ void aa_start(aa *s, const aa_config *c)
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
   s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
-  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2;
+  s->video_started = s->second_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
   s->started = s->heard = s->summed = s->stage_at = now;

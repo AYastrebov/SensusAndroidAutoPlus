@@ -158,7 +158,7 @@ __attribute__((noinline)) void touch_stack(int pages)
 /* ---- the connection ---- */
 void session_start(void)
 {
-  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover };
+  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, 0 };
   lock_init(&lk);
   lock_init(&ui_lk);
   core = aa_new(&host, ihu_alloc, ihu_free);

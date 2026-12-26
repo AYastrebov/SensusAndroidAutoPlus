@@ -35,7 +35,7 @@ def build():
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
+    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_video_focus aa_video_done aa_second_focus aa_second_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
     subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp, d])
@@ -48,12 +48,13 @@ class Host(C.Structure):
     AUDIO = C.CFUNCTYPE(None, C.c_void_p, C.c_int, C.POINTER(C.c_ubyte), C.c_uint32)
     COVER = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32)
     WAKE, MS = C.CFUNCTYPE(None, C.c_void_p), C.CFUNCTYPE(C.c_uint32, C.c_void_p)
-    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER)]
+    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER), ("second", VIDEO)]
 
 
 class Config(C.Structure):
     _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock".split()] + \
-               [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
+               [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)] + \
+               [(n, C.c_int) for n in ("second", "second_margin_w", "second_margin_h", "second_dpi")]
 
 
 class Point(C.Structure):
@@ -77,7 +78,7 @@ class Unit:
         for n in ("aa_identity", "aa_start", "aa_feed", "aa_next_out", "aa_tick", "aa_bye", "aa_drop", "aa_stage_of", "aa_touch", "aa_key", "aa_video_focus",
                   "aa_video_done", "aa_audio_focus", "aa_driving", "aa_night", "aa_mic"):
             getattr(L, n).argtypes = None
-        self.now, self.lines, self.events, self.video, self.audio, self.covers = 5000, [], [], [], {0: b"", 1: b"", 2: b""}, []
+        self.now, self.lines, self.events, self.video, self.audio, self.covers, self.map = 5000, [], [], [], {0: b"", 1: b"", 2: b""}, [], []
 
         def log(_, level, t):
             self.lines.append(t.decode("latin-1"))
@@ -85,7 +86,8 @@ class Unit:
         self.host = Host(None, Host.LOG(log), Host.EVENT(lambda _, e, a, b, t: self.events.append((e, a, b, t.decode("latin-1")))),
                          Host.VIDEO(lambda _, p, n, ts, c: self.video.append((C.string_at(p, n), ts, c))),
                          Host.AUDIO(lambda _, s, p, n: self.audio.__setitem__(s, self.audio[s] + C.string_at(p, n))), Host.WAKE(lambda _: None), Host.MS(lambda _: self.now),
-                         Host.COVER(lambda _, p, n: self.covers.append(C.string_at(p, n) if n else b"")))
+                         Host.COVER(lambda _, p, n: self.covers.append(C.string_at(p, n) if n else b"")),
+                         Host.VIDEO(lambda _, p, n, ts, c: self.map.append((C.string_at(p, n), ts, c))))
         self.s = C.c_void_p(L.aa_new(C.byref(self.host), ALLOC, FREE))
         self.outbuf = C.create_string_buffer(0x4000)
 
@@ -285,6 +287,20 @@ def main():
     check("the song", ev() == [(SONG, 0, 0, "Secret Song"), (SONG, 1, 0, "Secret Band"), (SONG, 2, 0, "Album"), (PLAYING, 1, 0, ""), (PLAYING, 0, 0, "")], ev())
     art = rnd.randbytes(180000); u.covers.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (4, art), (6, 200))); p.message(10, 0x8003, pb((1, "Secret Song"))); talk(u, p)
     check("and its cover, or that it has none", u.covers == [art, b""], [len(x) for x in u.covers])
+    # the second picture
+    check("without being asked for, no second picture is offered, and its channel is refused", not {11, 12} & set(p.services) and not one(p.services[1][1], 7), sorted(p.services))
+    p.open(11); p.data(11, 1000, b"map"); talk(u, p); check("data for it goes nowhere", p.last(11, 8) != [(1, 0)] and not u.map and u.stage == RUNNING)
+    SECOND = 11
+    for kind, shows in ((1, [(6, 1), (7, 1)]), (2, [(6, 1), (7, 2), (8, 65538)])):
+        v, q = Unit(dll), phone(); v.identity(cert.value, len(cert.value), key.value, len(key.value)); v.second_focus(1); v.video_focus(1)
+        v.start(C.byref(v.config(second=kind, second_margin_w=320, second_margin_h=0, second_dpi=140))); talk(v, q)
+        d = q.services[11][1]; x = dict(unpb(one(d, 4)))
+        check("second picture %d: 800x480 at 30, as another display with an input of its own" % kind, [f for f in d if f[0] > 5] == shows and (x[1], x[2], x[3], x[4], x[5]) == (1, 2, 320, 0, 140) and q.services[12] == (4, [(5, 1)])
+              and (one(q.services[1][1], 6), one(q.services[1][1], 7), one(q.services[2][1], 5)) == (0, 0, 0), (d, x, q.services[12]))
+        q.open_all(); talk(v, q); check("it is wanted, without touches", v.stage == RUNNING and one(q.last(11, 0x8008), 1) == 4 and one(q.last(1, 0x8008), 1) == 1, q.last(11, 0x8008))
+        v.events.clear(); q.message(11, 0x8001, pb((1, 9), (2, 0))); q.message(11, 1, b"settings"); q.data(11, 5000, b"picture"); q.message(1, 0x8001, pb((1, 1), (2, 0))); q.data(1, 6000, b"main"); talk(v, q); v.second_done(1); talk(v, q)
+        check("both pictures arrive, each at its place", v.map == [(b"settings", 0, 1), (b"picture", 5, 0)] and v.video == [(b"main", 6, 0)] and [e[:2] for e in v.events] == [(SECOND, 1), (2, 1)] and q.acks == {11: 1}, (v.map, v.video, v.events, q.acks))
+        v.second_focus(0); talk(v, q); check("switched off, the first goes on", one(q.last(11, 0x8008), 1) == 2 and one(q.last(1, 0x8008), 1) == 1)
     private = ["Secret", "Main Street", "High Street", "Ring Road", "Pixel", "Home", "test phone"]
     check("nothing private is in the log", not [x for x in u.lines if any(w in x for w in private)], [x for x in u.lines if any(w in x for w in private)][:3])
     p.message(12, 0x8001, b"\x08\x01"); p.message(9, 0x8006, rnd.randbytes(50)); p.message(0, 0x77, rnd.randbytes(9)); talk(u, p)

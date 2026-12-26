@@ -23,7 +23,8 @@ enum aa_event {
   AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, text: what to do, or the street */
   AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m" */
   AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
-  AA_EV_PLAYING                                        /* a: 1 it plays, 0 it does not */
+  AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
+  AA_EV_SECOND                                         /* a: 1 the second picture starts, 0 it stops */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
                AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY,
@@ -38,6 +39,7 @@ typedef struct {
   void (*wake)(void *ctx);                             /* aa_next_out has something */
   u32 (*ms)(void *ctx);
   void (*cover)(void *ctx, const u8 *p, u32 n);        /* the song's picture as a file, PNG or JPEG; n 0: it has none. After AA_EV_SONG. */
+  void (*second)(void *ctx, const u8 *p, u32 n, u32 ts_ms, int config);         /* as video, for the second picture; aa_second_done follows */
 } aa_host;
 
 typedef struct {
@@ -54,7 +56,11 @@ typedef struct {
   int protocol;                                        /* 1 to 7: version 1.x is asked for */
   char name[40], version[24];
   u8 seed[32];                                         /* random */
+  /* A second picture beside the first, always 800x480 at 30, H.264: the map, for a display the driver looks at and nobody touches. */
+  int second;                                          /* 0: none, else an aa_second */
+  int second_margin_w, second_margin_h, second_dpi;
 } aa_config;
+enum aa_second { AA_SECOND_NONE, AA_SECOND_CLUSTER, AA_SECOND_NAVIGATION };     /* told as the driver's display; as an extra one that begins with the navigation */
 
 typedef struct { int id, x, y; } aa_point;
 enum { AA_DOWN = 0, AA_UP = 1, AA_MOVE = 2, AA_DOWN_MORE = 5, AA_UP_ONE = 6 };
@@ -80,6 +86,8 @@ void aa_key(aa *s, int code, int down);
 int aa_voice(aa *s);                                   /* starts the assistant, as the voice button held in a car: 1 asked, -1 it listens already, 0 no phone */
 void aa_video_focus(aa *s, int ours);                  /* 1: show us, 0: the screen is another's */
 void aa_video_done(aa *s, int frames);                 /* so many have been decoded */
+void aa_second_focus(aa *s, int on);                   /* 1: the second picture is wanted. Is kept for the next session, as aa_video_focus */
+void aa_second_done(aa *s, int frames);
 void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itself: not the answer to a wish of the phone */
 void aa_driving(aa *s, int bits);
 void aa_night(aa *s, int night);
