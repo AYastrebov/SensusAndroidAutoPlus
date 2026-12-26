@@ -227,7 +227,7 @@ class Air:                                             # the Wi-Fi network: what
 
 
 class Decoder:
-    comp, cb, state, ports, buffers, inputs, free_out, log, broken, pictures = 0, 0, 1, {}, {0: [], 1: []}, [], [], [], 0, 0
+    comp, cb, state, ports, buffers, inputs, free_out, log, broken, pictures, tallest = 0, 0, 1, {}, {0: [], 1: []}, [], [], [], 0, 0, 4096
 
 
 def real(path): return os.path.join(UNIT, *[p for p in path.split("\\") if p])
@@ -484,6 +484,7 @@ def on_call(_uc, at, _size, _):
             assert u32(a) == 0x60
             p = Decoder.ports[u32(a + 8)]
             if n == "omx.get": w32(a, *p)
+            elif u32(a + 52) > Decoder.tallest: r = 0x80001005
             else:
                 p[:] = struct.unpack("<24I", uc.mem_read(a, 96))
                 if p[2]: p[6] = p[14] * p[15] * 3 // 2
@@ -1378,6 +1379,22 @@ def story_17():
     unplug(); advance(3000); p = new_phone(); plug(p); check("the next phone", session(p))
     emit("finger(int,int,int,int)", 0, 6, 2500, 5000); emit("finger(int,int,int,int)", 1, 6, 2500, 5000); advance(200)
     check("does not get the finger of the last one", p.touches == [(0, 0, [(157, 360, 0)]), (1, 0, [(157, 360, 0)])], p.touches)
+
+
+def story_18():
+    """an upright picture, and a decoder that does not take one"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("portrait = 1\r\n")
+    start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p), the_log()[-1500:])
+    v = dict(unpb(one(p.services[1][1], 4))); check("720x1280 is asked for, with margins above and below", (v[1], v[3], v[4], v[5]) == (6, 0, 456, 154), v)
+    check("the touch area is what is shown", dict(unpb(one(p.services[2][1], 2))) == {1: 720, 2: 824, 3: 1})
+    advance(300); y, uv = picture(0, 720, 1280, 736, 1280); cut = lambda b, a, n: b"".join(b[i * 736:i * 736 + 720] for i in range(a, a + n))
+    check("the part between the margins, point for point", drawn[11] == (720, 824, 0x1909, cut(y, 228, 824)) and drawn[12] == (360, 412, 0x190A, cut(uv, 114, 412)), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
+    check("fills the full screen", drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
+    emit("finger(int,int,int,int)", 0, 1, 5000, 9990); emit("finger(int,int,int,int)", 1, 1, 5000, 9990); advance(200); check("a finger near its lower edge", p.touches == [(0, 0, [(360, 823, 0)]), (1, 0, [(360, 823, 0)])], p.touches)
+    unplug(); advance(3000); Decoder.tallest = 1088; p = new_phone(); plug(p); until(lambda: p.services, 20000); p.open_all(); advance(500); p.message(1, 0x8001, pb((1, 1), (2, 0))); video(p, 0, 3000, config=True)
+    check("refused by the decoder: a lying one is asked for by itself", until(lambda: Usb.phone is not p and Usb.connected, 40000) and session(Usb.phone), the_log()[-1500:]); p = Usb.phone
+    v = dict(unpb(one(p.services[1][1], 4))); s = open(os.path.join(DATA, "settings.txt")).read()
+    check("still with 720 lines, and so it stays", (v[1], v[3], v[4]) == (2, 652, 0) and "portrait = 0" in s and "resolution = 720" in s, (v, s))
 
 
 started = time.time()

@@ -48,6 +48,7 @@ typedef struct {
   int map, map_dpi;                                    /* 1: a small map there when no route runs, drawn by the phone; how large things are on it */
   int protocol;                                        /* version 1.x is asked for */
   char bluetooth[20], phone_address[20];
+  int portrait;                                        /* 1: an upright picture is asked for, 720x1280, of which more fits this screen. Not tried in a car */
 } settings;
 extern settings g_set;
 void settings_load(void);

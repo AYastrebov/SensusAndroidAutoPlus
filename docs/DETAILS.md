@@ -55,7 +55,8 @@ It is shared, so Google could in principle revoke it one day. To use your own in
 folder named `AAProdigy`; the app takes them over and they override the built-in one.
 
 ## Settings from a stick
-`AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `fps` 30/60, `size` 60-180, `wireless` 0/1, `driver_display` 0/1/2, `phone_address` (if the phone is not
+`AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
+720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `wireless` 0/1, `driver_display` 0/1/2, `phone_address` (if the phone is not
 the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; it does not work with a unit that has none), `take_over` 0/1 (0: never switch the phone over ourselves), `guidance_over_radio` 0/1,
 `pictures_ahead` 1-10, `protocol` 1-7 (version 1.x), `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1
 

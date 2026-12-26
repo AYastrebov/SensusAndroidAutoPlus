@@ -5,7 +5,7 @@
 static aa *core;
 static lock lk, ui_lk;
 static ui_state ui;
-static int restricted = 1, at_night, on_screen, crop_x, used_w, used_h, by_air;
+static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
 static u32 stats_at, started_at;
 static aa_counts before;
 
@@ -176,13 +176,20 @@ void session_open(int wireless)
   int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280;
   touch_stack(40);
   by_air = wireless; silent = 0;
-  used_h = h;
-  used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
-  if (used_w > w) used_w = w;
+  if (g_set.portrait && h != 480) {                    /* 480 lines are what is left when nothing else works: always lying */
+    w = 720; h = 1280;
+    used_w = w;
+    used_h = (w * g_set.full_h / g_set.full_w + 2) & ~3;
+    if (used_h > h) used_h = h;
+  } else {
+    used_h = h;
+    used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
+    if (used_w > w) used_w = w;
+  }
   memset(&c, 0, sizeof c);
   c.width = w; c.height = h; c.fps = g_set.fps;
-  c.margin_w = w - used_w; c.margin_h = 0;
-  crop_x = c.margin_w / 2;
+  c.margin_w = w - used_w; c.margin_h = h - used_h;
+  crop_x = c.margin_w / 2; crop_y = c.margin_h / 2;
   c.dpi = 160 * used_w * g_set.size / (g_set.full_w * 100);
   c.touch_w = used_w; c.touch_h = used_h;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
@@ -193,9 +200,9 @@ void session_open(int wireless)
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
-  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from x %d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, g_set.full_w, g_set.full_h, c.dpi);
+  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, crop_y, g_set.full_w, g_set.full_h, c.dpi);
   lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
-  video_start(w, h, crop_x, 0, used_w, used_h);
+  video_start(w, h, crop_x, crop_y, used_w, used_h);
   lock_in(&lk);
   started_at = stats_at = GetTickCount();
   memset(&before, 0, sizeof before);
@@ -240,6 +247,13 @@ void session_video_again(void)                         /* a decoder that starts 
 void session_smaller(void)
 {
   if (g_set.resolution == 480) return;
+  if (g_set.portrait) {
+    LOGE("[session] no upright picture: a lying one from now on, and the phone is asked once more");
+    g_set.portrait = 0;
+    settings_save();
+    usb_retry();
+    return;
+  }
   LOGE("[session] no picture at %d lines: 480 from now on, and the phone is asked once more", g_set.resolution);
   g_set.resolution = 480;
   settings_save();

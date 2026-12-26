@@ -199,7 +199,7 @@ static void send_services(aa *s)
 
   /* pictures */
   pb_init(&v, b2, sizeof b2);
-  pb_int(&v, 1, c->width == 1920 ? 3 : c->width == 1280 ? 2 : 1);
+  pb_int(&v, 1, c->width == 720 ? 6 : c->width == 1920 ? 3 : c->width == 1280 ? 2 : 1);     /* 6: 720x1280, upright */
   pb_int(&v, 2, c->fps == 60 ? 1 : 2);
   pb_int(&v, 3, c->margin_w);
   pb_int(&v, 4, c->margin_h);
