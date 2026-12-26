@@ -29,7 +29,7 @@ def build():
     for f, fl, dep in jobs:
         o = os.path.join(OUT, os.path.basename(f)[:-2] + ".o"); objs.append(o)
         if not os.path.isfile(o) or os.path.getmtime(o) < max(dep, os.path.getmtime(f)):
-            todo.append(zig + ["cc", "-c", "-mcpu=baseline"] + fl + inc + [f, "-o", o])
+            todo.append(zig + ["cc", "-c", "-mcpu=baseline"] + ([] if os.name == "nt" else ["-fPIC"]) + fl + inc + [f, "-o", o])
     with ThreadPoolExecutor(min(8, os.cpu_count() or 4)) as pool:
         if any(pool.map(subprocess.call, todo)): sys.exit("the core does not compile")
     dll = os.path.join(OUT, "core.dll")
@@ -38,7 +38,7 @@ def build():
     names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
-    subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp, d])
+    subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp] + ([d] if os.name == "nt" else []))
     return dll
 
 
@@ -62,7 +62,7 @@ class Point(C.Structure):
 
 
 VERSION, TLS, AUTH, DISCOVERY, CHANNELS, RUNNING, ENDED, FAILED = range(1, 9)
-crt = C.CDLL("msvcrt")
+crt = C.CDLL("msvcrt" if os.name == "nt" else None)
 crt.calloc.restype = C.c_void_p
 crt.calloc.argtypes = [C.c_size_t, C.c_size_t]
 crt.free.argtypes = [C.c_void_p]

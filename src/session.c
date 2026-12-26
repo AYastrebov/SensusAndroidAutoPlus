@@ -5,7 +5,7 @@
 static aa *core;
 static lock lk, ui_lk;
 static ui_state ui;
-static int restricted = 1, at_night, on_screen, crop_x, used_w, used_h, by_air;
+static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
 static u32 stats_at, started_at;
 static aa_counts before;
 
@@ -52,7 +52,7 @@ static void show_stage(int stage, const char *why)
   if (stage == AA_ENDED) { ui_link(1, "Disconnected", why); goto out; }
   if (stage != AA_FAILED) goto out;
   if (has(why, "alert 4") || has(why, "authenti") || has(why, "certificate"))
-    fmt(d, sizeof d, "The phone did not accept the certificate from your USB stick. The log has its answer.");
+    fmt(d, sizeof d, "The phone did not accept the %s. The log has its answer.", session_built_in() ? "app's own certificate" : "certificate from your USB stick");
   else if (by_air && has(why, "no answer to our greeting")) {   /* its server is still busy with a visitor that has gone */
     silent = 1;
     fmt(d, sizeof d, "The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again.");
@@ -158,6 +158,9 @@ __attribute__((noinline)) void touch_stack(int pages)
 }
 
 /* ---- the connection ---- */
+#define FINGERS 10
+static struct { int used, id, x, y; } finger[FINGERS];
+
 void session_start(void)
 {
   static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map };
@@ -173,29 +176,37 @@ void session_open(int wireless)
   int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280;
   touch_stack(40);
   by_air = wireless; silent = 0;
-  used_h = h;
-  used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
-  if (used_w > w) used_w = w;
+  if (g_set.portrait && h != 480) {                    /* 480 lines are what is left when nothing else works: always lying */
+    w = 720; h = 1280;
+    used_w = w;
+    used_h = (w * g_set.full_h / g_set.full_w + 2) & ~3;
+    if (used_h > h) used_h = h;
+  } else {
+    used_h = h;
+    used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
+    if (used_w > w) used_w = w;
+  }
   memset(&c, 0, sizeof c);
   c.width = w; c.height = h; c.fps = g_set.fps;
-  c.margin_w = w - used_w; c.margin_h = 0;
-  crop_x = c.margin_w / 2;
+  c.margin_w = w - used_w; c.margin_h = h - used_h;
+  crop_x = c.margin_w / 2; crop_y = c.margin_h / 2;
   c.dpi = 160 * used_w * g_set.size / (g_set.full_w * 100);
   c.touch_w = used_w; c.touch_h = used_h;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
-  c.right_hand_drive = g_set.right_hand_drive; c.mic = g_set.mic; c.hide_clock = g_set.hide_clock;
+  c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
-  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from x %d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, g_set.full_w, g_set.full_h, c.dpi);
+  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, crop_y, g_set.full_w, g_set.full_h, c.dpi);
   lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
-  video_start(w, h, crop_x, 0, used_w, used_h);
+  video_start(w, h, crop_x, crop_y, used_w, used_h);
   lock_in(&lk);
   started_at = stats_at = GetTickCount();
   memset(&before, 0, sizeof before);
+  memset(finger, 0, sizeof finger);                    /* one that was down when the last session broke off never came up */
   aa_start(core, &c);
   aa_driving(core, restricted ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE);
   aa_night(core, at_night);
@@ -236,6 +247,13 @@ void session_video_again(void)                         /* a decoder that starts 
 void session_smaller(void)
 {
   if (g_set.resolution == 480) return;
+  if (g_set.portrait) {
+    LOGE("[session] no upright picture: a lying one from now on, and the phone is asked once more");
+    g_set.portrait = 0;
+    settings_save();
+    usb_retry();
+    return;
+  }
   LOGE("[session] no picture at %d lines: 480 from now on, and the phone is asked once more", g_set.resolution);
   g_set.resolution = 480;
   settings_save();
@@ -267,8 +285,6 @@ void session_tick(void)
 }
 
 /* ---- fingers ---- */
-#define FINGERS 10
-static struct { int used, id, x, y; } finger[FINGERS];
 void session_touch(int kind, int id, int x, int y)
 {
   aa_point p[FINGERS];

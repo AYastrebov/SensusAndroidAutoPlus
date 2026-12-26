@@ -48,6 +48,7 @@ typedef struct {
   int map, map_dpi;                                    /* 1: a small map there when no route runs, drawn by the phone; how large things are on it */
   int protocol;                                        /* version 1.x is asked for */
   char bluetooth[20], phone_address[20];
+  int portrait;                                        /* 1: an upright picture is asked for, 720x1280, of which more fits this screen. Not tried in a car */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -136,6 +137,7 @@ void sound_stream(int stream, int on);
 void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
 void sound_quiet(void);                                /* the session is over */
 extern volatile int sound_ours;
+int sound_mic_ours(void);                              /* 0: the car has it, or has taken it back */
 int sound_mic(int on);                                 /* asks the car for its microphone, or gives it back; 1: it is ours */
 void mic_start(void);
 void mic_open(int on);

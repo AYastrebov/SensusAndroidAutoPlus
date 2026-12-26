@@ -227,7 +227,7 @@ class Air:                                             # the Wi-Fi network: what
 
 
 class Decoder:
-    comp, cb, state, ports, buffers, inputs, free_out, log, broken, pictures = 0, 0, 1, {}, {0: [], 1: []}, [], [], [], 0, 0
+    comp, cb, state, ports, buffers, inputs, free_out, log, broken, pictures, tallest = 0, 0, 1, {}, {0: [], 1: []}, [], [], [], 0, 0, 4096
 
 
 def real(path): return os.path.join(UNIT, *[p for p in path.split("\\") if p])
@@ -484,6 +484,7 @@ def on_call(_uc, at, _size, _):
             assert u32(a) == 0x60
             p = Decoder.ports[u32(a + 8)]
             if n == "omx.get": w32(a, *p)
+            elif u32(a + 52) > Decoder.tallest: r = 0x80001005
             else:
                 p[:] = struct.unpack("<24I", uc.mem_read(a, 96))
                 if p[2]: p[6] = p[14] * p[15] * 3 // 2
@@ -566,7 +567,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?RequestSetNowPlayingInfo@QVICIFBuiltInDIM"):
         assert Dim.ready and arg(0) == 0x7000F100, "not begun"
         s = []
-        for i in range(1, 6): t = arg(i); assert u32(t), "the unit refuses an address of 0"; b = bytes(uc.mem_read(u32(t), u32(t + 4) + 1)); assert b.find(0) == u32(t + 4), b; s.append(b[:-1].decode())
+        for i in range(1, 6): t = arg(i); assert u32(t), "the unit refuses an address of 0"; n = u32(t + 4); b = bytes(uc.mem_read(u32(t), n or 1)); assert b.find(0) == len(b) - 1, "the car copies %d bytes and reads on to a 0: %r" % (n, b); s.append(b[:-1].decode())
         r = int(Dim.takes); Dim.asked.append(now)
         if r: Dim.shown.append((now, s[:4], s[4], open(real(s[4]), "rb").read() if s[4] else b""))
     elif n == "??0QImage@@QAA@XZ": Dim.image = None; w32(arg(0), 0x51, 0x52, 0x53); r = arg(0)
@@ -1347,6 +1348,53 @@ def story_16():
     emit("command(int,int)", 13, 1); advance(300); place(3); advance(300); check("made small: the next tap opens the phone's picture again", props["pages"] == 0); place(4); advance(600); check("so it does", big() == (1, 1))
     unplug(); advance(3000); check("without a phone: cleared", last() == ([""] * 4, ""), last())
     check("the log has its times, and nothing seen on it", "[map] picture 1 took" in the_log() and "Main Street" not in the_log())
+
+
+def story_17():
+    """what is switched off, taken away or broken off in the middle"""
+    start(); place(4); advance(2500)
+    emit("command(int,int)", 7, 0); advance(200)
+    p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
+    # the microphone switched off: a phone hangs up on a unit that has none
+    check("switched off, the microphone is offered all the same", 7 in p.services, sorted(p.services))
+    ask = lambda on: p.message(7, 0x8005, pb((1, on), (4, 2)))
+    ask(1); advance(2500); check("but not opened: the phone gets silence, as fast as sound (%d ms)" % (len(p.mic) // 32), not Car.mic_open and not [x for x in Car.log if x[0] == "mic"] and not any(p.mic) and 1000 <= len(p.mic) // 32 <= 2600, len(p.mic) // 32)
+    ask(0); advance(300); n = len(p.mic); advance(500); check("until it has heard enough", len(p.mic) == n)
+    emit("command(int,int)", 7, 1); advance(200); ask(1); advance(1500); check("switched on, it is heard", Car.mic_open and any(p.mic[n:]))
+    tell_car(12, 0); advance(300); n = len(p.mic); advance(1000); check("the car takes it: closed at once, silence for the phone", not Car.mic_open and len(p.mic) > n and not any(p.mic[n:]), (Car.mic_open, len(p.mic) - n))
+    ask(0); advance(300); ask(1); advance(1500); check("asked anew it is there again", Car.mic_open); ask(0); advance(300); check("and closed", not Car.mic_open)
+    # another source takes the sound, at any moment: it must keep it, though the car would give it back to whoever asks
+    p.message(0, 18, pb((1, 1))); until(lambda: p.last(0, 19)); p.message(4, 0x8001, pb((1, 1), (2, 0)))
+    sent, t0 = 0, now
+    def flow():
+        nonlocal sent
+        while now - t0 > sent * 40: sent += 1; p.data(4, sent * 40000, struct.pack("<3840h", *[3000] * 3840))
+    every.append(flow); advance(1500); kept = []
+    for k in range(50):                                 # we ask for it again once a second: the moments around that
+        tell_car(6, 0); advance(200); tell_car(6, 1); advance(960 + 4 * k); tell_car(6, 0); advance(100); n = len(Car.played[5]); advance(150)
+        kept.append(len(Car.played[5]) == n)
+    check("the source that takes the sound keeps it, whenever that is", all(kept), kept.count(False)); every.clear()
+    # a finger that is down when the cable goes
+    emit("finger(int,int,int,int)", 0, 5, 5000, 5000); advance(100); check("a finger", p.touches == [(0, 0, [(314, 360, 0)])], p.touches)
+    unplug(); advance(3000); p = new_phone(); plug(p); check("the next phone", session(p))
+    emit("finger(int,int,int,int)", 0, 6, 2500, 5000); emit("finger(int,int,int,int)", 1, 6, 2500, 5000); advance(200)
+    check("does not get the finger of the last one", p.touches == [(0, 0, [(157, 360, 0)]), (1, 0, [(157, 360, 0)])], p.touches)
+
+
+def story_18():
+    """an upright picture, and a decoder that does not take one"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("portrait = 1\r\n")
+    start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p), the_log()[-1500:])
+    v = dict(unpb(one(p.services[1][1], 4))); check("720x1280 is asked for, with margins above and below", (v[1], v[3], v[4], v[5]) == (6, 0, 456, 154), v)
+    check("the touch area is what is shown", dict(unpb(one(p.services[2][1], 2))) == {1: 720, 2: 824, 3: 1})
+    advance(300); y, uv = picture(0, 720, 1280, 736, 1280); cut = lambda b, a, n: b"".join(b[i * 736:i * 736 + 720] for i in range(a, a + n))
+    check("the part between the margins, point for point", drawn[11] == (720, 824, 0x1909, cut(y, 228, 824)) and drawn[12] == (360, 412, 0x190A, cut(uv, 114, 412)), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
+    check("fills the full screen", drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
+    emit("finger(int,int,int,int)", 0, 1, 5000, 9990); emit("finger(int,int,int,int)", 1, 1, 5000, 9990); advance(200); check("a finger near its lower edge", p.touches == [(0, 0, [(360, 823, 0)]), (1, 0, [(360, 823, 0)])], p.touches)
+    unplug(); advance(3000); Decoder.tallest = 1088; p = new_phone(); plug(p); until(lambda: p.services, 20000); p.open_all(); advance(500); p.message(1, 0x8001, pb((1, 1), (2, 0))); video(p, 0, 3000, config=True)
+    check("refused by the decoder: a lying one is asked for by itself", until(lambda: Usb.phone is not p and Usb.connected, 40000) and session(Usb.phone), the_log()[-1500:]); p = Usb.phone
+    v = dict(unpb(one(p.services[1][1], 4))); s = open(os.path.join(DATA, "settings.txt")).read()
+    check("still with 720 lines, and so it stays", (v[1], v[3], v[4]) == (2, 652, 0) and "portrait = 0" in s and "resolution = 720" in s, (v, s))
 
 
 started = time.time()
