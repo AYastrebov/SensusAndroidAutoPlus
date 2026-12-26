@@ -2,7 +2,7 @@
 
 ## The IHU 3.0 and 3.1
 The 3.2 decodes the phone's video with `libomxr_core.dll`. The 3.0 does not have it: there a second processor decodes, reached through the drivers `VDP1:` and
-`CPM1:`. This branch has a second decoder for that, `src/vdp.c`, which is used only when `libomxr_core.dll` is missing. Everything else is the same as on the 3.2.
+`CPM1:`. The app has a second decoder for that, `src/vdp.c`, which is used only when `libomxr_core.dll` is missing. Everything else is the same as on the 3.2.
 
 **Tested on a PC:** the 3.0's own decoder library and this app were given the same video, and told the second processor the same, message for message
 (`tests/vdp_same.py`). The whole app also runs against a stand-in for that processor, with one that is busy, fails, or says nothing.
@@ -12,7 +12,7 @@ not known. What a 3.1 has inside is not known either: the app takes whichever of
 
 Only one program at a time can use the 3.0's decoder. While Android Auto+ shows the phone, the car cannot play a film from a stick, and the other way round.
 
-**If you try it:** parked, with the engine on. Send the [log](#logs) in an [issue](https://github.com/aaayd/SensusAndroidAutoPlus/issues), whether it works or not: the
+**If you try it:** in Homebrew, add the repository `aaayd/SPAppstore-Repo@beta`; the main one offers the app for the 3.2 only. Parked, with the engine on. Send the [log](#logs) in an [issue](https://github.com/aaayd/SensusAndroidAutoPlus/issues), whether it works or not: the
 lines with `[vdp]` and `[video]` tell what the decoder said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
 
 ## Wi-Fi: once, on the phone
@@ -26,17 +26,16 @@ While Android Auto+ is open, the car's own Android Auto is kept off the phone. T
 Its auto-launch has to be off, because the unit closes this app when the car's own one comes to the screen.
 
 ## The voice button
-From 1.0.1-beta on: hold the voice button on the steering wheel for about a second, and the phone's assistant listens, as with the car's own Android Auto. A short press is
+Hold the voice button on the steering wheel for about a second, and the phone's assistant listens, as with the car's own Android Auto. A short press is
 still the car's own voice control.
 
 ## The driver display
-From 1.2.0-beta on, the display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
+The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
 cover's place: its sign as the picture, and the distance and road as text. It is the turn, not the map. *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
 it changes at once.
 
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
-sound, so with the radio on it probably shows the radio. An IHU 3.0 takes the lines but no picture. All of this is read from the unit's software and tested on a
-PC; nobody has seen it in a car yet. In the log, lines with `[dim]` say what was given and whether the car took it.
+sound, so with the radio on it probably shows the radio. An IHU 3.0 takes the lines but no picture. In the log, lines with `[dim]` say what was given and whether the car took it.
 
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one that aasdk, OpenAuto and the

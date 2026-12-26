@@ -3,17 +3,14 @@
 > [!NOTE]
 > Yes, this is almost entirely written by an LLM. Do with that what you will.
 
-Android Auto on the full screen of Volvo Sensus head units with software 3.2, by cable or Wi-Fi, with picture, touch, music and spoken directions.
+Android Auto on the full screen of Volvo Sensus head units with software 3.2, by cable or Wi-Fi, with picture, touch, music and spoken directions,
+and the song or the next turn on the driver display.
 It is an app of its own and changes nothing in the car's system.
-
-> [!WARNING]
-> **This is the beta branch.** New in it, and not tried in a car yet: the [driver display](docs/DETAILS.md#the-driver-display), and the [IHU 3.0 and 3.1](docs/DETAILS.md#the-ihu-30-and-31).
-> It is in the repository `aaayd/SPAppstore-Repo@beta`. For everyday use, take the [main version](https://github.com/aaayd/SensusAndroidAutoPlus).
 
 > [!CAUTION]
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >
-> **It is for the IHU 3.2 only.** [Why not the 3.0 and 3.1](docs/DETAILS.md#only-for-the-ihu-32)
+> **It is for the IHU 3.2 only.** [About the 3.0 and 3.1](docs/DETAILS.md#the-ihu-30-and-31)
 >
 > Apps have full access to the head unit. Only install apps from people you trust.
 
