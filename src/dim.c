@@ -13,7 +13,7 @@ static lock lk;
 static u8 *fresh;                                      /* a cover from the phone that has not been written yet */
 static u32 fresh_n;
 static volatile int news, again;
-static char cover[300];                                /* the file of the present cover, "" without one; thread only */
+static char cover[300];                                /* the file of the present cover, "" without one; written by the thread, under the lock */
 
 /* ---- from the phone's thread: only a copy ---- */
 void dim_cover(const u8 *p, u32 n)
@@ -25,6 +25,12 @@ void dim_cover(const u8 *p, u32 n)
   fresh = b; fresh_n = b ? n : 0; news = 1;
   lock_out(&lk);
   if (old) ihu_free(old);
+}
+void dim_cover_file(char *to, u32 cap)
+{
+  lock_in(&lk);
+  fmt(to, cap, "%s", cover);
+  lock_out(&lk);
 }
 void dim_again(void) { again = 1; }                    /* the car has given the sound back */
 
@@ -107,8 +113,8 @@ static void take_cover(void)
   u8 *b = fresh;
   u32 n = fresh_n;
   fresh = 0; news = 0;
-  lock_out(&lk);
   cover[0] = 0;
+  lock_out(&lk);
   if (!b) return;
   int known = n >= 8 && ((b[0] == 0x89 && b[1] == 'P') || (b[0] == 0xFF && b[1] == 0xD8) || (b[0] == 'B' && b[1] == 'M'));
   if (!known || n > PICTURE_MOST) { u8 *s = smaller(b, n, &n); ihu_free(b); b = s; if (!b) return; }
@@ -116,7 +122,7 @@ static void take_cover(void)
   wsprintfW(w, L"%scover%d.img", g_data, turn);
   HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
   if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, n, &put, 0); CloseHandle(h); }
-  if (put == n) narrow(cover, sizeof cover, w); else LOGE("[dim] the cover cannot be written, error %u", GetLastError());
+  if (put == n) { lock_in(&lk); narrow(cover, sizeof cover, w); lock_out(&lk); } else LOGE("[dim] the cover cannot be written, error %u", GetLastError());
   ihu_free(b);
 }
 
@@ -317,7 +323,7 @@ static DWORD dim_thread(void *unused)
       /* only the distance is new: not so often, as the car sends the picture to the display again each time */
       if (kind == 1 && before == 1 && good == 1 && since < 2000 && str_eq(now.picture, shown.picture) && str_eq(now.line[1], shown.line[1]) && str_eq(now.line[3], shown.line[3])) continue;
     }
-    if (!dim && !(dim = reach())) return 0;
+    if (!dim && !(dim = reach())) { lock_in(&lk); cover[0] = 0; lock_out(&lk); return 0; }
     text t[5];
     for (int i = 0; i < 4; i++) t[i] = text_of(now.line[i]);
     t[4] = text_of(now.picture);

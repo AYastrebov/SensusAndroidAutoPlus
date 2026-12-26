@@ -55,6 +55,8 @@ instead, when no route runs. If the app ends while the live map is starting, it 
 - When the phone draws nothing, the live map is switched off or the phone is gone, the place is wiped, and the navigation's map is back when it draws next.
 
 ## The small view
+Above the phone's picture, where the car itself takes the touches, stands the next turn while the phone guides (sign, distance, road), otherwise the song with its cover, otherwise the name of the app.
+
 Made small, the app goes on showing Android Auto over the whole width, at the same scale as in full screen, and it takes touches there too. The two buttons at its top right open the settings
 (*Open Android Auto* leads back) and make it full screen. The phone is asked to lay itself out for the smaller place; one that does not do it shows the upper part of its picture there. In the log, `[session] small view` says which. When the app is not on the screen at all, the phone stops sending pictures.
 

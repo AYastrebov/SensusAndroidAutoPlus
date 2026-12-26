@@ -33,6 +33,7 @@ def main(prodigy):
     font.set_variation_by_axes([1, 0, 48, 500])
     out = os.path.join(HERE, "qml", "icons")
     os.makedirs(out, exist_ok=True)
+    fit(tile, *SIZES["tile_icon"]).save(os.path.join(out, "app.png"))      # for the strip above the small view
 
     big = {}
 

@@ -384,6 +384,9 @@ private:
     if (!same(u.distance, said.distance)) set("distance", u.distance);
     if (!same(u.title, said.title)) set("songTitle", u.title);
     if (!same(u.artist, said.artist)) set("songArtist", u.artist);
+    static char cover[300], cover_said[300];
+    dim_cover_file(cover, sizeof cover);
+    if (!same(cover, cover_said)) { set("cover", cover); memcpy(cover_said, cover, sizeof cover); }
     if (u.sign != said.sign) set("sign", u.sign);
     if (u.guiding != said.guiding) set("guiding", u.guiding);
     if (u.playing != said.playing) set("playing", u.playing);

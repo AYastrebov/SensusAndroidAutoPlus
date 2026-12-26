@@ -160,6 +160,7 @@ void *qvi(const char *name);                           /* a function of QtVictor
 /* ---- dim.c: the driver display ---- */
 void dim_start(void);
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
+void dim_cover_file(char *to, u32 cap);                /* where it is now, "": there is none */
 void dim_again(void);                                  /* tell the car once more */
 
 /* ---- map.c: the small map for it ---- */

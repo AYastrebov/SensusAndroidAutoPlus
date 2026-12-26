@@ -40,6 +40,7 @@ Item {
     property string distance: ""
     property string songTitle: ""
     property string songArtist: ""
+    property string cover: ""                      // the file of the song's picture
     property string phone: ""
     property string lines: ""
     property string version: ""
@@ -102,6 +103,9 @@ Item {
         x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
         color: plane.showing && plane.full ? "black" : plane.back
     }
+
+    // ---- above the small view ----
+    Banner { objectName: "banner"; visible: plane.small && height >= 110; x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.freeY - plane.safeY }
 
     // ---- the phone's picture: only the fingers on it ----
     Item {

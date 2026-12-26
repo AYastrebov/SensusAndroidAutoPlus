@@ -45,7 +45,8 @@ Item {
         function () { looks("left alone", ["Try anyway"]); put({ videoBad: 0, projecting: 1 }) },
         function () { var n = 0; each(p, function (c) { if (c.text) n++ }); check("nothing over the picture", p.showing && n === 0, n); put(home) },
         function () { var n = 0, s = []; each(p, function (c) { if (c.text) n++; if (c.sourceSize !== undefined && c.status === Image.Ready) s.push(String(c.source).replace(/.*\\//, "")) })
-            check("small: the picture, a gear and full screen, no text", p.showing && n === 0 && s.join() === "settings.png,full.png", n + " " + s.join()); put({ projecting: 0 }) },
+            check("small: the turn above the picture, a gear and full screen", p.showing && n === 2 && s.join() === "sign2.png,settings.png,full.png", n + " " + s.join()); looks("above it", ["350 m", "Turn left"]); put({ guiding: 0 }) },
+        function () { looks("without a route: the song", ["A song with a long name", "Somebody"]); put({ projecting: 0, guiding: 1 }) },
         function () { looks("tile", ["350 m", "Somebody"]); put({ guiding: 0, songTitle: "" }) },
         function () { looks("tile, nothing on", ["Android Auto"]); for (var i = 1; i < 17; i++) p.sign = i; Qt.quit() }]
     property int at: 0

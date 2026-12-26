@@ -1313,7 +1313,7 @@ def story_15():
     song("Secret Söng", "Secret Band", "Secret Album"); advance(1200)
     check("a song without a cover", Dim.ready and last() == (["Android Auto+", "Secret Band", "Secret Album", "Secret Söng"], ""), last())
     art = cover("PNG", 256, 256); song("Two", "Secret Band", "Secret Album", art); advance(1200)
-    check("one with a cover: the file the display reads is the phone's", last()[0][3] == "Two" and Dim.shown[-1][3] == art, last()); first = last()[1]
+    check("one with a cover: the file the display reads is the phone's", last()[0][3] == "Two" and Dim.shown[-1][3] == art, last()); first = last()[1]; check("the page is told of that file too", props.get("cover") == first and first, props.get("cover"))
     art = cover("JPEG", 300, 300); song("Three", "Secret Band", "", art); advance(1200)
     check("the next has another name", last()[0][2:] == ["", "Three"] and Dim.shown[-1][3] == art and last()[1] != first, last())
     big = cover("JPEG", 700, 500, True); song("Four", "Secret Band", "", big); advance(1500); im = Image.open(io.BytesIO(Dim.shown[-1][3])).convert("RGB")
