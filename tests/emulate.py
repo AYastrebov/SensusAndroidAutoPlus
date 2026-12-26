@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..14> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..21> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -200,6 +200,7 @@ def call(fn, *args):
 files, events, next_handle, locks, last_error = {}, {}, 100, {}, 0
 props, links, timers, full_asked, drawn, updates, tiles = {}, {}, {}, [], {}, 0, []
 layout = (0, 0, 0, 0, 0, 0, 0)
+resume, clock_ahead = 0x32F300, 0                      # by the car or not is the lowest byte, as seen in a car; how far the clock has run ahead of the ticks, in s
 mutexes = {}
 missing = set()                                        # functions that a GetProcAddress does not find
 gl_calls = {}
@@ -334,7 +335,7 @@ def on_call(_uc, at, _size, _):
     elif n == "MoveFileW":
         a, b = real(wstr(arg(0))), real(wstr(arg(1)))
         if os.path.exists(a) and not os.path.exists(b): os.rename(a, b); r = 1
-    elif n == "GetLocalTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 0, 25, 12, 30, 15, 0))
+    elif n == "GetLocalTime": s = 45015 + clock_ahead + int(now) // 1000; uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 0, 25 + s // 86400, s // 3600 % 24, s // 60 % 60, s % 60, 0))
     elif n == "CreateFileMappingW":                      # only what the unit has made may be opened; nothing new may stay
         assert arg(0) == 0xFFFFFFFF and arg(2) == 4
         r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
@@ -520,7 +521,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?exec@"): return pause("exec", NEVER)
     elif n == "?getWidgetAttribute@QIVIBuiltInSystemUI@@QBA?AUSystemUI_LayoutInfo@@XZ": w32(arg(1), *layout); r = arg(1)
     elif n.startswith("?requestFullScreenView"): full_asked.append(now)
-    elif n.startswith("?requestGetStartUp"): w32(arg(1), 0, 0, 0, 0); r = arg(1)
+    elif n.startswith("?requestGetStartUp"): w32(arg(1), resume, 0, 0, 0); r = arg(1)
     elif n.startswith("?registerApp"): tiles.append(wstr(u32(arg(1))))
     elif n.startswith("?type@QEvent"): r = u32(arg(0))
     elif n.startswith("?key@QKeyEvent"): r = u32(arg(0) + 4)
@@ -846,9 +847,9 @@ def expected(n, w, h, row, rows, x, cw):
     return b"".join(y[i * row + x:i * row + x + cw] for i in range(h)), b"".join(uv[i * row + x:i * row + x + cw] for i in range(h // 2))
 
 
-def start():
+def start(state=3):
     global layout, gui
-    layout = (8, 320, 748, 576, 8, 499, 3)
+    layout = (8, 320, 748, 576, 8, 499, 3) if state == 3 else (0, 0, 0, 0, 0, 0, state)
     cmd = alloc(256); wput(cmd, '0x00000004 0x000000da "" "" 0:3:1:0:0x0a:2')
     gui = Thread(base + entry, (1, 0, cmd), "GUI"); all_threads.append(gui)
     check("start-up reaches the event loop", run(gui) == "exec")
@@ -1416,6 +1417,37 @@ def story_18():
     check("refused by the decoder: a lying one is asked for by itself", until(lambda: Usb.phone is not p and Usb.connected, 40000) and session(Usb.phone), the_log()[-1500:]); p = Usb.phone
     v = dict(unpb(one(p.services[1][1], 4))); s = open(os.path.join(DATA, "settings.txt")).read()
     check("still with 720 lines, and so it stays", (v[1], v[3], v[4]) == (2, 652, 0) and "portrait = 0" in s and "resolution = 720" in s, (v, s))
+
+
+def story_19():
+    """the car starts the app: collapsed, and full screen is taken back"""
+    global resume, clock_ahead, now
+    resume = 0x32F301; start(2); asks = lambda: len(full_asked)
+    advance(1500); check("collapsed: not at once", asks() == 0); advance(1500); check("then it asks for full screen", asks() == 1 and "started by the car" in the_log(), asks())
+    advance(20000); check("three times, and no more", asks() == 3, asks()); advance(20000); check("also later", asks() == 3, asks())
+    place(3); advance(700); check("opened: not at once", asks() == 3, asks()); advance(1500); check("but a second later", asks() == 4, asks())
+    place(4); advance(4600); place(3); advance(2500); check("taken back after 4.6 s, as seen in a car: asked for again", asks() == 5, asks())
+    place(4); advance(12000); check("it stays", "full screen stays" in the_log()); place(3); advance(15000); check("made small after that, it stays small", asks() == 5, asks())
+    advance(180000); clock_ahead += 7200; advance(3000); check("the unit has slept: asked for again", asks() == 6 and "the unit has slept" in the_log(), asks())
+    advance(1000); emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(20000); check("a finger in the small view: no more", asks() == 6, asks())
+    clock_ahead += 7200; advance(1300); emit("command(int,int)", 14, 0); advance(15000); s = open(os.path.join(DATA, "settings.txt")).read(); n = asks()
+    check("switched off, and kept", props["fullScreen"] == 0 and "full_screen = 0" in s, s); clock_ahead += 7200; advance(20000); check("it no longer asks", asks() == n, asks() - n)
+
+
+def story_20():
+    """the car starts the app, and full screen is taken back every time"""
+    global resume
+    resume = 1; start(2); advance(1000); place(3); asks = lambda: len(full_asked)
+    for k in range(5): advance(2500); place(4); advance(3000); place(3)
+    advance(20000); check("three times at most", asks() == 3 and "not asked for again" in the_log(), asks())
+
+
+def story_21():
+    """full screen by itself is off"""
+    global resume
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("full_screen = 0\r\n")
+    resume = 1; start(2); advance(20000); place(3); advance(15000); check("it never asks", not full_asked and props["fullScreen"] == 0, full_asked)
+    emit("fullScreenAsked()"); advance(200); check("the button still does", len(full_asked) == 1)
 
 
 started = time.time()

@@ -46,6 +46,7 @@ Item {
     property int mic: 1
     property int wireless: 1
     property int display: 2
+    property int fullScreen: 1                     // by itself, when it is opened and when the car starts
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
@@ -252,7 +253,7 @@ Item {
         // -- settings: they count from the next connection on --
         Column {
             objectName: "settings"; visible: plane.leaf === 1
-            width: parent.width; spacing: 6
+            width: parent.width; spacing: 5
             Item {
                 width: parent.width; height: 56
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
@@ -264,9 +265,10 @@ Item {
             Choice { width: parent.width; name: "Size"; values: [80, 100, 125]; texts: ["Small", "Normal", "Large"]; now: plane.size; what: 5 }
             Choice { width: parent.width; name: "Colours"; hint: "Of Android Auto itself"; values: [0, 1, 2]; texts: ["As the car", "Light", "Dark"]; now: plane.night0; what: 6 }
             Choice { width: parent.width; name: "Microphone"; flip: true; now: plane.mic; what: 7 }
+            Choice { width: parent.width; name: "Full screen by itself"; hint: "Also when the car starts"; flip: true; now: plane.fullScreen; what: 14 }
             Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
             Choice { width: parent.width; name: "Map on it"; hint: "Replaces the cover"; values: [0, 1, 2]; texts: ["Off", "No route", "Always"]; now: plane.map; what: 12 }
-            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours and the driver display change at once, the rest and the map with the next connection: Home, then Try again." }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours, full screen and the driver display change at once, the rest with the next connection: Home, then Try again." }
         }
 
         // -- the last lines of the log --

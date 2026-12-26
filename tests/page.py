@@ -107,6 +107,7 @@ for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), 
     check("the button \"%s\"" % label, commands == [want], (at, commands))
 commands.clear(); f = root.findChild(QObject, "flip7"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); put(mic=0); tap(int(c.x()), int(c.y())); shot("2-settings-off"); put(mic=1)
 check("the microphone's switch: off, and on again", commands == [(7, 0), (7, 1)], commands)
+commands.clear(); f = root.findChild(QObject, "flip14"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); check("the switch for full screen by itself", commands == [(14, 0)], commands)
 check("and the log", leaf(2) == 2); shot("3-log")
 check("and home", leaf(0) == 0)
 commands.clear(); at = find("Try again"); tap(*at) if at else 0; check("the button \"Try again\"", commands == [(1, 0)], commands)

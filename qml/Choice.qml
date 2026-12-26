@@ -10,9 +10,9 @@ Card {
     property bool flip: false
     property int now: 0
     property int what: 0
-    height: 70
+    height: 62
     Text { x: 24; height: parent.height - (me.hint === "" ? 0 : 24); verticalAlignment: Text.AlignVCenter; text: me.name; color: plane.ink; font.pixelSize: 26 }
-    Text { x: 24; y: 41; text: me.hint; color: plane.soft; font.pixelSize: 19 }
+    Text { x: 24; y: 35; text: me.hint; color: plane.soft; font.pixelSize: 19 }
     Rectangle {
         visible: !me.flip
         anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
