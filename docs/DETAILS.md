@@ -7,7 +7,7 @@ see-through there (`src/graph30.c`). The phone is asked for 1280x720 at 30 and u
 
 **Seen in a car (one S90 of 2018 with an IHU 3.0, by cable, December 2026), with this code on top of 1.2.1-beta:** the picture sharp and in full screen, the
 finger where the picture is, music, back to the tile and to full screen again, a phone that was plugged in before the app was there, and
-the [live map](#the-driver-display) on the driver display at the same time, also with the app closed to its tile. The app is a media app there (`Category = 1`), and so
+the [live map](#the-driver-display) on the driver display at the same time, also with the app closed to its tile. The app was a media app there (`Category = 1`, as in the 3.0 build below), and so
 in the car's media place. The longest look at the log was three minutes with a phone: 4849 pictures came and 4848 were drawn. **Not seen in a car:** the same code on top of 1.12.0, a long drive, the reversing camera with this app, a call, and Wi-Fi.
 The small view does not show Android Auto on a 3.0 yet, but the page: the unit's video plane has only been tried in full screen. `portrait`, `fps` and `resolution` do
 nothing there. What a 3.1 has inside is not known.
@@ -37,14 +37,16 @@ While Android Auto+ is open, the car's own Android Auto is kept off the phone. T
 
 **On an IHU 3.1 or 3.2** its auto-launch has to be off, because the unit closes this app when the car's own one comes to the screen.
 
-**On an IHU 3.0** the app comes with a small service (`service/service.c`) that the unit starts with the car, long before the tile is opened. The car's
+**On an IHU 3.0** the same holds for the package that everyone gets. There is a build for the 3.0 only (`python build.py car <XX> 3.0`, see `app-3.0.conf`), which is a media app, in the
+car's media place, and comes with a small service (`service/service.c`) that the unit starts with the car, long before the tile is opened. It is a build of its own because a
+service that crashes would take the unit down at every start, and it has run in one car only. The car's
 own Android Auto begins when the USB driver tells it of a phone; the service hears that in its place, as the app does while it is open. So the car's own
 one never has the phone, and it asks for the screen only once it has one: its auto-launch can stay on. A phone that it got first, because it was plugged
 in while the car started, is reset once, which to the car's own Android Auto is a phone being unplugged. The phone then waits until you open
 Android Auto+; the app does not open by itself.
 
 Nothing of the car is changed and no program is ended. To have the car's own Android Auto back on a 3.0, set `from_car_start = 2`
-([settings from a stick](#settings-from-a-stick)) or uninstall the app. `from_car_start = 1` turns the service on for a 3.1 or 3.2: not tried.
+([settings from a stick](#settings-from-a-stick)) or uninstall the app. On a 3.2 that build's service does nothing.
 
 **Seen in one car:** with auto-launch left on, a phone that was in before the service began was reset once and then came to this app, without a restart of the unit.
 If the car's own Android Auto comes to the screen all the same, turn its auto-launch off and send the [log](#logs) with `view-service.log`: it says what the service did.
@@ -106,7 +108,7 @@ folder named `AAProdigy`; the app takes them over and they override the built-in
 720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (if the phone is not
 the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; it does not work with a unit that has none),
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
-`from_car_start` 0/1/2 (the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
+`from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
 `pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map on an IHU 3.0 see above), `map_card` 0/1 (an IHU 3.0; 1: the phone draws the next turn into the live map itself),
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
@@ -119,7 +121,7 @@ Up to 0.1.3 this app was called AAProdigy, and its files and folders still are. 
 Windows CE 7 and Qt 5.1, so its protocol and pages are written anew here.
 
 ## Building and testing
-`python build.py car <XX>` makes `build/car/*.vbf`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
+`python build.py car <XX>` makes `build/car/*.vbf`, `python build.py car <XX> 3.0` the 3.0 build in `build/car-3.0`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
 
 `core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c`, `graph30.c` (the 3.0's picture), `vdp.c` and `screen.c` the picture, `cluster.c` the map on the driver display, `sound.c` and `mic.c`
-the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/service.c` is the second program, there from the start of the car.
+the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/service.c` is the second program of the 3.0 build, there from the start of the car.

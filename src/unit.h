@@ -109,6 +109,7 @@ void session_map(int on);
 void session_map_again(void);
 void session_map_done(int frames);
 void session_map_over(void);                           /* it cannot be shown: the phone need not send it any more in this session */
+int old_unit(void);                                    /* 1: an IHU 3.0 */
 int session_map_wide(void);                            /* 1: the phone was offered the live map's size */
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 void session_screen(int ours);                         /* the picture can be seen */

@@ -194,7 +194,7 @@ void session_start(void)
 }
 
 /* An IHU 3.0 is the one without libomxr_core.dll. Its driver display is reached in another way than that of a 3.2: clusterout.c, not plane.c */
-static int old_unit(void)
+int old_unit(void)
 {
   static int old = -1;
   if (old < 0) old = !LoadLibraryW(L"libomxr_core.dll");

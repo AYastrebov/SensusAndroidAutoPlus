@@ -314,7 +314,8 @@ static int crossed;                                    /* it ended because anoth
 /* ---- a phone that the car's own Android Auto has ----
  * It is reset, and comes back to this app. The car's app is busy with it at that moment, and a unit has restarted when a phone was taken from it
  * (in another way than this one). So a small file is written before the reset, straight to the disk, and taken away a minute later. Is it still
- * there at the next start, then no phone is taken from the car's app any more, and the driver is asked to plug it in anew; take_over = 2 dares it again. */
+ * there at the next start, then no phone is taken from the car's app any more, and the driver is asked to plug it in anew; take_over = 2 dares it again.
+ * Only on an IHU 3.0. A 3.2 has taken it over many times without harm, and a drive that ends within that minute must not cost the user the take-over. */
 enum { LET_GO = 3000 };
 static volatile int whose;
 static int burnt;
@@ -326,6 +327,7 @@ static void took(int on)
 {
   wchar_t w[320];
   DWORD put;
+  if (!old_unit()) return;
   wsprintfW(w, L"%stakeover.try", g_data);
   took_at = on ? GetTickCount() | 1 : 0;
   if (!on) { DeleteFileW(w); return; }
@@ -352,6 +354,7 @@ static void took_before(void)
     settings_save();
     return;
   }
+  if (!old_unit()) return;
   if (!ihu_file_exists(w) && (!burnt_event || WaitForSingleObject(burnt_event, 0))) return;
   burnt = 1;
   LOGE("[usb] the last run ended within a minute of taking a phone from the car's own Android Auto: that is not done again (take_over = 2 dares it)");
@@ -465,7 +468,7 @@ static DWORD reader(void *unused)
         reconnect();
         if (!cable()) { mine = 0; now_is(PHONE_NONE); since = GetTickCount(); continue; }
         /* to the car's app that was a phone being unplugged: it puts its picture and the decoder away by itself, and gets the time for it */
-        while (cable() && GetTickCount() - asked < LET_GO) Sleep(100);
+        while (old_unit() && cable() && GetTickCount() - asked < LET_GO) Sleep(100);
       }
       mine = 1; mark = attached; listed = 1; now_is(PHONE_OURS);
       ui_link(1, "Phone connected", "");

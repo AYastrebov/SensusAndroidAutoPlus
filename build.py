@@ -2,9 +2,11 @@
 """Build AAProdigy.
 
   python build.py package    build/pkg: the app folder as it sits on the unit
+  python build.py package 3.0   build/pkg-3.0: the same for an IHU 3.0 only, with what app-3.0.conf adds: the service that starts with the car
   python build.py test       build/ihu/test.exe: the program for the test of the driver display's map
   python build.py car <XX>   the same, then build/car: a VBF for a USB stick. XX = version letters,
                              higher than those of any VBF installed with the car's own update before (Homebrew ignores them)
+  python build.py car <XX> 3.0  that of build/pkg-3.0, in build/car-3.0
 
 Needs Python 3.9 or later and `pip install ziglang`."""
 import glob
@@ -21,6 +23,7 @@ import toolchain  # noqa: E402
 
 SDK, OUT, SRC, CORE, BR = (os.path.join(HERE, *p) for p in (("ihu", "openihu"), ("build",), ("src",), ("core",), ("third_party", "bearssl")))
 CONF = manifest.read_conf(os.path.join(HERE, "app.conf"))
+SERVICE = "AAProdigyService.exe"
 # BearSSL without anything of the operating system: the random numbers come from src/session.c, and there is no clock
 BR_FLAGS = "-w -DBR_USE_WIN32_RAND=0 -DBR_USE_WIN32_TIME=0 -DBR_USE_UNIX_TIME=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 -DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0".split()
 
@@ -87,26 +90,28 @@ def program(test=False):
     mine = [(tc.cc + tc.cflags + inc + names + ["-Wall", "-Wextra"], os.path.join(HERE, "service", "service.c"), obj("service.c", "service"), False)]
     os.makedirs(os.path.join(out, "service"), exist_ok=True)
     compile_all(jobs + mine)
-    service = tc.link(CONF["ServiceProcess1"], [mine[0][2], obj(os.path.join(CORE, "util.c"))], ["coredll"])
+    service = tc.link(SERVICE, [mine[0][2], obj(os.path.join(CORE, "util.c"))], ["coredll"])
     return tc.link(CONF["ViewProcess"], [j[2] for j in jobs], ["coredll", "qt"]), service
 
 
-def package():
+def package(old=False):
+    """old: for an IHU 3.0"""
     exe, service = program()
-    pkg = os.path.join(OUT, "pkg")
+    conf = dict(CONF, **manifest.read_conf(os.path.join(HERE, "app-3.0.conf"))) if old else CONF
+    pkg = os.path.join(OUT, "pkg-3.0" if old else "pkg")
     shutil.rmtree(pkg, ignore_errors=True)
     shutil.copytree(os.path.join(HERE, "qml"), os.path.join(pkg, "qml"))
-    for f in glob.glob(os.path.join(HERE, "assets", "*.png")) + [exe, service, os.path.join(HERE, "LICENSE"), os.path.join(HERE, "THIRD-PARTY.md")]:
+    for f in glob.glob(os.path.join(HERE, "assets", "*.png")) + [exe] + [service] * old + [os.path.join(HERE, "LICENSE"), os.path.join(HERE, "THIRD-PARTY.md")]:
         shutil.copy(f, pkg)
     for f in ("default-cert.pem", "default-key.pem"):    # the built-in head unit identity (aasdk's public pair), so the app works with nothing from the user
         shutil.copy(os.path.join(HERE, "assets", f), pkg)
-    manifest.write_manifest(CONF, os.path.join(pkg, "ManifestFile.ini"))
+    manifest.write_manifest(conf, os.path.join(pkg, "ManifestFile.ini"))
     print("package folder %s (%d kB)" % (pkg, sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(pkg) for f in fs) // 1024))
     return pkg
 
 
-def car(letters):
-    pkg, out = package(), os.path.join(OUT, "car")
+def car(letters, old=False):
+    pkg, out = package(old), os.path.join(OUT, "car-3.0" if old else "car")
     lzss = os.path.join(OUT, "lzss.exe" if os.name == "nt" else "lzss")
     subprocess.check_call(toolchain.zig("cc") + ["-O2", "-w", "-o", lzss, os.path.join(HERE, "tools", "lzss.c")])
     shutil.rmtree(out, ignore_errors=True)
@@ -116,7 +121,9 @@ def car(letters):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if a == ["package"]: package()
-    elif a == ["test"]: program(True)
-    elif len(a) == 2 and a[0] == "car": car(a[1])
+    old = a[-1:] == ["3.0"]
+    if old: a.pop()
+    if a == ["package"]: package(old)
+    elif a == ["test"] and not old: program(True)
+    elif len(a) == 2 and a[0] == "car": car(a[1], old)
     else: sys.exit(__doc__)

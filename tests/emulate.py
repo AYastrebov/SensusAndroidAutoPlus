@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..31, 101..114> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..31, 101..115> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -101,7 +101,7 @@ def fences():
 
 # ---- the program ----
 thumb_threads = []                                     # threads begun at Thumb code
-exe = open(TEST or os.path.join(PKG, "AAProdigyService.exe" if STORY == "109" else "AAProdigy.exe"), "rb").read()
+exe = open(TEST or (os.path.join(HERE, "build", "ihu", "AAProdigyService.exe") if STORY == "109" else os.path.join(PKG, "AAProdigy.exe")), "rb").read()
 pe = struct.unpack_from("<I", exe, 0x3C)[0]
 opt = pe + 24
 entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
@@ -1335,6 +1335,7 @@ def story_14():
 
 def story_108():
     """beside the car's own Android Auto, whose auto-launch is on: it never gets a phone while this app runs, and gets time to let go of one it had"""
+    missing.add("libomxr_core.dll")
     Usb.stock = True; Usb.known = [known_phone()]; p = new_phone(); Usb.phone, Usb.there, Usb.ident = p, True, (0x04E8, 0x6860, "R58M12345")
     start(); Usb.back_at = now + 400; place(4); advance(1000)
     check("a phone that becomes an accessory while the app is still starting is not left to the car's own app", Usb.connected and not Usb.stock_on, (Usb.connected, Usb.stock_on))
@@ -1390,6 +1391,7 @@ def story_109():
 
 def story_111():
     """a reset by the service that ended badly counts for the app as well, and the other way round; take_over = 2 dares it once"""
+    missing.add("libomxr_core.dll")
     os.makedirs(DATA, exist_ok=True); Usb.events["AAProdigy_burnt"] = handle(None); events[Usb.events["AAProdigy_burnt"]] = True      # as the service leaves it at the start of the car
     Usb.stock = Usb.stock_on = True; p = new_phone(); plug(p); Usb.enum_at = 0; Usb.connected = True; Usb.known = [known_phone()]; p.out = rnd.randbytes(8235)
     start(); place(4); advance(12000)
@@ -1398,6 +1400,7 @@ def story_111():
 
 def story_112():
     """take_over = 2: both marks go, and it is 1 again"""
+    missing.add("libomxr_core.dll")
     os.makedirs(DATA, exist_ok=True)
     for f in ("takeover.try", "service.try"): open(os.path.join(DATA, f), "w").write("1")
     open(os.path.join(DATA, "settings.txt"), "w", newline="").write("take_over = 2\r\n")
@@ -1919,6 +1922,7 @@ def story_102():
 
 def story_103(burnt=False):
     """taking the phone from the car's own app: marked on the disk for a minute, and not done again after a run that ended in that minute"""
+    missing.add("libomxr_core.dll")
     mark = os.path.join(DATA, "takeover.try")
     if burnt: open(mark, "w").write("1")
     Usb.stock = Usb.stock_on = True; p = new_phone(); plug(p); Usb.enum_at = 0; Usb.connected = True; Usb.known = [known_phone()]; p.out = rnd.randbytes(8235)
@@ -1935,6 +1939,17 @@ def story_103(burnt=False):
 
 
 def story_104(): story_103(True)
+
+
+def story_115():
+    """a 3.2 beside the car's own Android Auto: the care for a 3.0 is not taken there. A mark of old, or a drive that ends within the minute, costs nobody the take-over"""
+    os.makedirs(DATA, exist_ok=True); mark = os.path.join(DATA, "takeover.try"); open(mark, "w").write("old")
+    Usb.stock = Usb.stock_on = True; p = new_phone(); plug(p); Usb.enum_at = 0; Usb.connected = True; Usb.known = [known_phone()]; p.out = rnd.randbytes(8235)
+    start(); place(4); ok = until(lambda: Usb.accessory_resets == 1 and Usb.connected and Usb.talk_at, 15000)
+    check("the phone is taken over all the same", ok and not Usb.stock_on and "not done again" not in the_log(), (Usb.accessory_resets, the_log()[-900:]))
+    check("and spoken to as soon as it is back, as before", Usb.talk_at - Usb.reset_at < 2000, Usb.talk_at - Usb.reset_at)
+    check("then it is ours", session(Usb.phone) and Usb.accessory_resets == 1, (Usb.accessory_resets, the_log()[-900:]))
+    check("no mark is written: the old one lies there untouched", open(mark).read() == "old", open(mark).read())
 
 
 def story_110():
