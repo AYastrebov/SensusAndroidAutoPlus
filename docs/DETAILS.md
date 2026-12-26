@@ -59,23 +59,25 @@ whether the phone listened.
 ## The driver display
 The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
 cover's place: its sign as the picture, and the turn in words, the distance and the road as text ("Left, 350 m"). With `protocol = 7` in `settings.txt` (see below) the phone
-also tells the lanes at a junction: they are drawn below the sign, those to take in white (easy to read up to about eight; not with *Map on it: Always*, whose map has that place).
-The lanes are an experiment. *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
+also tells the lanes at a junction: they are drawn below the sign, those to take in white (easy to read up to about eight; not with `driver_display_map = 2`, whose map has that place).
+The lanes are an experiment. In the settings file: `driver_display` 0 nothing, 1 the song, 2 the song and the turns (as it comes);
 it changes at once.
 
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
 sound, so with the radio on it probably shows the radio. An **8-inch driver display** shows the text only: there the car leaves out the picture of every app. An IHU 3.0 takes the lines but no picture. In the log, lines with `[dim]` say what was given, whether the car took it, and whose sound it was.
 
-**The map** (*Settings, Map on it*, off by default): a small map from the phone takes the place of the cover, as a still every 2.5 seconds. *No route*: only while the phone does not guide, then the turn's sign is there as before. *Always*: also during a route, instead of the sign; the turn stays there in words. It is no moving map:
+*Settings, Maps on the driver display* is one switch: on, it is the turns and the live map (`driver_display = 2`, `driver_display_map = 3`). On an IHU 3.0 it warns first that the hardware is weak for it. The still map below is only in the settings file.
+
+**The still map** (`driver_display_map` 1 or 2): a small map from the phone takes the place of the cover, as a still every 2.5 seconds. 1: only while the phone does not guide, then the turn's sign is there as before. 2: also during a route, instead of the sign; the turn stays there in words. It is no moving map:
 the car shrinks every picture there to 100 x 100 points and takes them one by one. Android Auto has a second, small screen for driver displays, and the app offers the phone that
 screen with the next connection after it is switched on. Its pictures are decoded on the processor (h264bsd), so the big picture's decoder is not touched; the phone is held to 2.5 a second,
 or fewer on a slow unit. Off, the phone is not told of it and nothing of it runs. If the phone draws nothing there, the cover or the sign stays. `map_dpi` in the settings file (120 to 480, usually 240)
 makes things on it larger or smaller. In the log: `[map]`.
 
-**The live map** (*Map on it: Live*, `driver_display_map = 3`): **an experiment, off unless you choose it.** A 3.0 goes another way, see below. On a 3.2 it has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Choose it only if you accept that; the still map (*No route*, *Always*) does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
+**The live map** (*Maps on the driver display*, `driver_display_map = 3`): **an experiment, off unless you choose it.** A 3.0 goes another way, see below. On a 3.2 it has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Choose it only if you accept that; the still map does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
 map, 640x480, on the plane that the unit's own navigation uses for that display (`src/plane.c`; how it is reached was read in the code of a 3.2). It is still decoded on the processor,
 which gets half of one core at most; how many pictures a second that gives on the unit is not known. Anything unexpected (another kind of display, another size, an OpenGL error) and the small still map is shown
-instead, when no route runs. If the app ends while the live map is starting, it is left alone until *Live* is chosen anew. What to know:
+instead, when no route runs. If the app ends while the live map is starting, it is left alone until the switch is turned off and on. What to know:
 - The navigation draws into the same place. With its own map live, the two may take turns. `[plane]` in the log says how many frames were not seen on the display.
 - **It only shows if you change the driver display application to Map** in the car.
 - When the phone draws nothing, the live map is switched off or the phone is gone, the place is wiped, and the navigation's map is back when it draws next.

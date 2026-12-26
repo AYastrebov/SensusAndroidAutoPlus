@@ -188,6 +188,7 @@ void map_end(void);                                    /* the app closes */
 /* ---- plane.c: the live map, on the driver display itself. All on map.c's thread but for the first two. ---- */
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
+int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */
 int plane_draw(const u8 *y, int w, int h);             /* 0: it does not work */
 void plane_close(void);
 void plane_forget(void);

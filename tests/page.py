@@ -102,7 +102,7 @@ check("the bar opens the settings", leaf(1) == 1); shot("2-settings")
 from PySide6.QtCore import QObject  # noqa: E402
 rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("all of them are above the bar", low <= 56 + 856 - 100, low)
 
-for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Dark", (6, 2)), ("Cable only", (8, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2))):
+for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Dark", (6, 2)), ("Cable only", (8, 0))):
     commands.clear(); at = find(label)
     if at: tap(*at)
     check("the button \"%s\"" % label, commands == [want], (at, commands))
@@ -126,7 +126,17 @@ put(pages=1); commands.clear(); tap(*find("Reconnect now")); check("now: connect
 put(pages=0, connected=0); check("the settings again", leaf(1) == 1)
 commands.clear(); f = root.findChild(QObject, "flip7"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); put(mic=0); tap(int(c.x()), int(c.y())); shot("2-settings-off"); put(mic=1)
 check("the microphone's switch: off, and on again", commands == [(7, 0), (7, 1)], commands)
-f = root.findChild(QObject, "note12"); check("what Live needs is said in full", f.property("visible") and "driver display application to Map" in f.property("text") and not f.property("truncated"), (f.property("text"), f.width()))
+f = root.findChild(QObject, "note12"); in_full = lambda s: f.property("visible") and s in f.property("text") and not f.property("truncated")
+check("what the maps need is said in full", in_full("driver display application to Map"), (f.property("text"), f.width()))
+g = root.findChild(QObject, "flip12"); c = g.mapToScene(QPointF(g.width() - 60, g.height() / 2)); flip_maps = lambda: tap(int(c.x()), int(c.y()))
+put(connected=0, map=0, display=1); commands.clear(); flip_maps(); check("one switch for the maps on the driver display", commands == [(12, 3)] and ask() == 0, (commands, ask()))
+put(connected=1); commands.clear(); flip_maps(); check("with a phone: connect it anew?", commands == [(12, 3)] and ask() == 2, (commands, ask())); root.setProperty("asking", 0)
+put(map=3, display=2); commands.clear(); shot("2-settings-maps"); flip_maps(); check("off: at once, no question", commands == [(12, 0)] and ask() == 0, (commands, ask()))
+put(mapHeld=1); check("a map that is left alone says so, and how to get it back", in_full("turn it off and on"), f.property("text")); put(mapHeld=0)
+put(map=0, oldUnit=1); commands.clear(); flip_maps(); shot("2-settings-weak"); check("an IHU 3.0: a warning first", not commands and ask() == 3 and find("This head unit lacks power") is not None, (commands, ask()))
+tap(*find("Cancel")); check("cancelled: it stays off", not commands and ask() == 0, commands)
+flip_maps(); tap(*find("Turn on anyway")); check("confirmed: on, and then the question about the phone", commands == [(12, 3)] and ask() == 2, (commands, ask()))
+root.setProperty("asking", 0); put(oldUnit=0, map=0, display=2, connected=0)
 commands.clear(); f = root.findChild(QObject, "flip14"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); check("the switch for full screen by itself", commands == [(14, 0)], commands)
 check("and the log", leaf(2) == 2); shot("3-log")
 check("and home", leaf(0) == 0)

@@ -75,6 +75,8 @@ void plane_check(void)
 }
 void plane_dare(void) { if (hold) { mark(0); hold = 0; } }      /* the mark first: held, the map's thread does not touch it */
 
+int plane_held(void) { return hold; }
+
 /* ---- */
 static int look_up(void)
 {

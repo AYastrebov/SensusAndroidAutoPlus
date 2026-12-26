@@ -51,12 +51,14 @@ Item {
     property int dpi: 0                            // a size of the user's own, 0: as "size" says
     property int dpiNormal: 134                    // what size 100 is in dpi
     property int dpiNew: 0
-    property int asking: 0                         // a question over the settings, 1: how many dpi, 2: connect the phone anew?
+    property int asking: 0                         // a question over the settings, 1: how many dpi, 2: connect the phone anew?, 3: maps on a weak unit?
     function pickSize(v) {
         if (v === 0) { dpiNew = dpi > 0 ? dpi : Math.round(dpiNormal * size / 100); asking = 1; }
         else if (dpi > 0 || v !== size) { command(5, v); askAnew(); }
     }
     function pickDpi() { if (dpiNew !== dpi) { command(15, dpiNew); askAnew(); } else asking = 0; }
+    function pickMaps(on) { if (!on) command(12, 0); else if (oldUnit) asking = 3; else mapsOn(); }
+    function mapsOn() { command(12, 3); askAnew(); }     // the phone is told of the map at the start as well
     function askAnew() { asking = connected ? 2 : 0; }      // the phone is told the size once, at the start
     function connectAnew() { asking = 0; leaf = 0; command(1, 0); if (pages) command(13, 0); }
     function step(n) { dpiNew = Math.max(60, Math.min(400, dpiNew + n)); }
@@ -65,6 +67,8 @@ Item {
     property int wireless: 1
     property int display: 2
     property int fullScreen: 1                     // by itself, when it is opened and when the car starts
+    property int oldUnit: 0                        // 1: an IHU 3.0
+    property int mapHeld: 0                        // the live map is left alone, as a run ended while it was starting
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
@@ -275,7 +279,7 @@ Item {
         // -- settings: they count from the next connection on --
         Column {
             objectName: "settings"; visible: plane.leaf === 1
-            width: parent.width; spacing: 3
+            width: parent.width; spacing: 5
             Item {
                 width: parent.width; height: 56
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
@@ -288,10 +292,10 @@ Item {
             Choice { width: parent.width; name: "Colours"; hint: "Of Android Auto itself"; values: [0, 1, 2]; texts: ["As the car", "Light", "Dark"]; now: plane.night0; what: 6 }
             Choice { width: parent.width; name: "Microphone"; flip: true; now: plane.mic; what: 7 }
             Choice { width: parent.width; name: "Full screen by itself"; hint: "Also when the car starts"; flip: true; now: plane.fullScreen; what: 14 }
-            Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
-            Choice { width: parent.width; name: "Map on it"; hint: "Live: a test"; values: [0, 1, 2, 3]; texts: ["Off", "No route", "Always", "Live"]; now: plane.map; what: 12
-                     note: "Live only shows if you change the driver display application to Map." }
-            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours, full screen and the driver display change at once, the rest with the next connection: Home, then Try again." }
+            Choice { width: parent.width; name: "Maps on the driver display"; hint: "A live map, with the next turns"; flip: true; own: true; now: plane.display > 0 && plane.map > 0 ? 1 : 0; what: 12
+                     note: now && plane.mapHeld ? "Stopped after a restart of the unit. To try again, turn it off and on." : "Only shows if you change the driver display application to Map."
+                     onPicked: plane.pickMaps(value) }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours and full screen change at once, the rest with the next connection: Home, then Try again." }
         }
 
         // -- the last lines of the log --
@@ -343,10 +347,11 @@ Item {
             Column {
                 id: words
                 x: 28; y: 28; width: parent.width - 56; spacing: 24
-                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 1 ? "Size in dpi" : "Reconnect the phone now?" }
+                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 1 ? "Size in dpi" : plane.asking === 3 ? "This head unit lacks power" : "Reconnect the phone now?" }
                 Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 25
                        text: plane.asking === 1 ? "A higher number makes everything larger. Normal is " + plane.dpiNormal + " with the picture you have set."
-                           : "The new size is saved, but you will not see it until the phone has disconnected and connected again. That takes a few seconds, and its music stops meanwhile." }
+                           : plane.asking === 3 ? "The hardware of an IHU 3.0 is weak for maps on the driver display. Don't expect good performance while they are on."
+                           : "What you have chosen is saved, but you will not see it until the phone has disconnected and connected again. That takes a few seconds, and its music stops meanwhile." }
                 Row {
                     visible: plane.asking === 1; spacing: 12
                     Press { width: 104; label: "-10"; onHit: plane.step(-10) }
@@ -357,8 +362,9 @@ Item {
                 }
                 Row {
                     spacing: 16
-                    Press { width: 294; label: plane.asking === 1 ? "Cancel" : "Later"; onHit: plane.asking = 0 }
-                    Press { width: 294; strong: true; label: plane.asking === 1 ? "Use this size" : "Reconnect now"; onHit: { if (plane.asking === 1) plane.pickDpi(); else plane.connectAnew(); } }
+                    Press { width: 294; label: plane.asking === 2 ? "Later" : "Cancel"; onHit: plane.asking = 0 }
+                    Press { width: 294; strong: true; label: plane.asking === 1 ? "Use this size" : plane.asking === 3 ? "Turn on anyway" : "Reconnect now"
+                            onHit: { if (plane.asking === 1) plane.pickDpi(); else if (plane.asking === 3) plane.mapsOn(); else plane.connectAnew(); } }
                 }
             }
         }

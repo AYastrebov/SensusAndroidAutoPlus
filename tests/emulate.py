@@ -1743,7 +1743,7 @@ def want_map(v=3): d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d, ex
 def story_105():
     """an IHU 3.0 whose user has not asked for the map: the phone is told nothing of it, and the turn is shown as text"""
     make_30(); start(); place(4); advance(1000); p = new_phone(); plug(p); check("up", session(p))
-    check("no second display, and the version as before", 11 not in p.services and p.asked == 1 and p.displays.keys() == {0} and props["map"] == 0, (p.services.keys(), p.asked, props["map"]))
+    check("no second display, and the version as before", 11 not in p.services and p.asked == 1 and p.displays.keys() == {0} and (props["map"], props["oldUnit"]) == (0, 1), (p.services.keys(), p.asked, props["map"]))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(1500)
     check("the next turn is shown", Dim.shown and Dim.shown[-1][1][0] == "Left, 350 m", Dim.shown[-1:])
 
@@ -1872,9 +1872,9 @@ def story_30():
 
 def story_31():
     """as in the car on 26 December: the live map chosen again after a crash, and a phone that is silent in the middle of it all"""
-    marker = os.path.join(DATA, "plane.try"); os.makedirs(DATA, exist_ok=True); open(marker, "w").write("1"); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\n")
-    start(); place(4); advance(2500); check("the live map is left alone after a crash", "left alone until" in the_log() and os.path.exists(marker))
-    emit("command(int,int)", 12, 3); advance(300); check("chosen again: also for the next start", not os.path.exists(marker))
+    marker = os.path.join(DATA, "plane.try"); os.makedirs(DATA, exist_ok=True); open(marker, "w").write("1"); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display = 1\r\ndriver_display_map = 3\r\n")
+    start(); place(4); advance(2500); check("the live map is left alone after a crash, and the page can say so", "left alone until" in the_log() and os.path.exists(marker) and (props["mapHeld"], props["oldUnit"]) == (1, 0))
+    emit("command(int,int)", 12, 3); advance(300); check("chosen again: also for the next start, with the turns", not os.path.exists(marker) and (props["mapHeld"], props["map"], props["display"]) == (0, 3, 2), props)
     p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
     for i in range(30): video(p, i); advance(33)
     for how in ("hangs", "fails", "hangs"):

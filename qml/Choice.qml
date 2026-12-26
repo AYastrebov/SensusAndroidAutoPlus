@@ -42,5 +42,5 @@ Card {
             Behavior on x { NumberAnimation { duration: 120 } }
         }
     }
-    MouseArea { objectName: "flip" + me.what; visible: me.flip; anchors.fill: parent; onClicked: plane.command(me.what, me.now ? 0 : 1) }
+    MouseArea { objectName: "flip" + me.what; visible: me.flip; anchors.fill: parent; onClicked: { if (me.own) me.picked(me.now ? 0 : 1); else plane.command(me.what, me.now ? 0 : 1); } }
 }
