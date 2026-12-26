@@ -32,7 +32,6 @@ void session_ui(ui_state *u)
 {
   lock_in(&ui_lk);
   ui.stock_app = car_stock_app;
-  ui.stick = log_stick;
   memcpy(u, &ui, sizeof ui);
   lock_out(&ui_lk);
 }
@@ -262,6 +261,8 @@ void session_open(int wireless)
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
   LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, crop_y, g_set.full_w, g_set.full_h, c.dpi);
+  LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
+      !c.map_dpi ? "not offered" : map_ours ? "in the car's own way" : map_wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, ihu30(), old_unit() ? "no" : "yes");
   lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
   video_start(w, h, crop_x, crop_y, used_w, used_h);
   lock_in(&lk);

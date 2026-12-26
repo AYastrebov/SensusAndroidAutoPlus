@@ -29,7 +29,6 @@ Item {
     property int videoBad: 0                       // 1: the decoder does not work, 2: it is left alone until the user wants it, 3: an IHU 3.0's did not start, twice
     property int planeRows: 0                      // an IHU 3.0: the unit itself draws the picture under this window, so many rows from the top of the place
     property int stockApp: 0
-    property int stick: 0
     property int identity: 0                       // 1: the certificate is good, 2: it cannot be used, 3: there is none, 0: not looked yet
     property bool lacking: identity > 1
     property int guiding: 0
@@ -249,8 +248,6 @@ Item {
                     Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 26; lineHeight: 1.25; textFormat: Text.PlainText
                            text: plane.identity === 2 ? "Take those two files off the stick to fall back to the built-in certificate, or replace them with a matching headunit.crt and headunit.key."
                                                       : "Android Auto+ ships with a certificate, so normally you need bring nothing. To use your own instead, put a matching headunit.crt and headunit.key in a folder named AAProdigy on a USB stick." }
-                    Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24
-                           text: plane.stick ? "A stick is in, and the logs have been copied to it." : "No stick is in at the moment." }
                 }
             }
             Card {
@@ -315,7 +312,7 @@ Item {
             anchors.fill: parent
             Text { id: logs; text: "Log"; color: plane.ink; font.pixelSize: 38 }
             Text { anchors { right: parent.right; baseline: logs.baseline }
-                   text: "Android Auto+ " + plane.version + (plane.stick ? ", logs on the USB stick" : ""); color: plane.soft; font.pixelSize: 22 }
+                   text: "Android Auto+ " + plane.version; color: plane.soft; font.pixelSize: 22 }
             Card {
                 anchors { top: logs.bottom; topMargin: 12; bottom: parent.bottom }
                 width: parent.width; clip: true

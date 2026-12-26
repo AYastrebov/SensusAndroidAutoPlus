@@ -413,7 +413,6 @@ private:
     if (u.projecting != said.projecting) set("projecting", u.projecting);
     if (u.video_bad != said.video_bad) set("videoBad", u.video_bad);
     if (u.stock_app != said.stock_app) set("stockApp", u.stock_app);
-    if (u.stick != said.stick) set("stick", u.stick);
     bool other = u.projecting != said.projecting || u.video_bad != said.video_bad;
     said = u;
     if (other) show();

@@ -7,12 +7,12 @@
 extern "C" {
 #endif
 
-#define APP_FOLDER L"AAProdigy"                        /* on a USB stick, and in the log folder all apps share */
+#define APP_FOLDER L"AAProdigy"                        /* in the log folder all apps share, and on a USB stick with settings */
 
 /* ---- log.c ---- */
 void log_start(const wchar_t *program);                /* L"view": data\logs\view-NNNN.log, and view.log in the shared folder */
 void log_flush(void);                                  /* what has been logged so far is on the disk when this comes back; waits half a second at most */
-void log_run(void);                                    /* the thread that writes it, and copies all of them to a USB stick */
+void log_run(void);                                    /* the thread that writes it, and looks for settings on a USB stick */
 void log_line(int level, const char *f, ...);          /* AA_ERROR, AA_INFO, AA_DETAIL; from any thread, never waits for the disk */
 #define LOGE(...) log_line(AA_ERROR, __VA_ARGS__)
 #define LOG(...) log_line(AA_INFO, __VA_ARGS__)
@@ -20,7 +20,6 @@ void log_line(int level, const char *f, ...);          /* AA_ERROR, AA_INFO, AA_
 int log_tail(char *out, int cap, int lines);           /* the last lines that matter, for the screen */
 extern volatile unsigned log_count;                    /* grows with each of them */
 void log_sample(const u8 *p, u32 n);                   /* the first megabytes of the pictures' stream, as a file beside the log */
-extern volatile int log_stick;                         /* 1: a stick is in, and the logs are on it */
 extern const wchar_t *g_data;                          /* "...\0x000000DA\data\" */
 extern const wchar_t *g_app;                           /* "...\0x000000DA\app\": where the app and its built-in certificate sit */
 
@@ -117,7 +116,7 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, sign, guiding, playing;
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing;
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */

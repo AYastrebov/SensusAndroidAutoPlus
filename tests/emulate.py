@@ -436,6 +436,7 @@ def on_call(_uc, at, _size, _):
         thumb_threads.extend([hex(arg(2))] if arg(2) & 3 else [])
         born.append((arg(2), arg(3), arg(1), current)); w32(arg(5), 0x500 + len(born)); r = handle(None); born[-1] += (r,)
     elif n == "CeSetThreadPriority": r = 1
+    elif n == "CeGetIdleTimeEx": r = int(arg(0) <= 2); w32(arg(1), int(now * (.6 if arg(0) == 1 else .25))) if r else None
     elif n == "AddVectoredExceptionHandler": Car.crash = arg(1); r = 1
     elif n == "LoadLibraryW": name = wstr(arg(0)); r = 0 if name in missing else handle(name); last_error = 126 if not r else 0
     elif n == "GetProcAddressW":
@@ -704,11 +705,10 @@ def aoa_read():
         d = b""
         if Usb.stock_on and Usb.phone.out: k = min(8, len(Usb.phone.out)); Usb.phone.out = Usb.phone.out[k:]; Usb.stolen += k      # the car's app was quicker
         elif "AOA_DATA_RECV_EVENT" in Usb.events and Usb.phone.out: events[Usb.events["AOA_DATA_RECV_EVENT"]] = True
-        if Usb.connected and not Usb.deaf: k = min(n, 16384, rnd.randint(1, 16384)); d, Usb.phone.out = Usb.phone.out[:k], Usb.phone.out[k:]
+        if Usb.connected and not Usb.deaf: k = min(n, 16384, rnd.randint(1, 16384)) * (len(Usb.phone.out) >= Usb.size); d, Usb.phone.out = Usb.phone.out[:k], Usb.phone.out[k:]
         uc.mem_write(buf, d); w32(got, len(d)); last_error = 0
         return int(bool(d))                            # nothing within the time: failed, with error 0
-    assert Usb.size == 1, "it would wait for %d bytes" % Usb.size
-    pause("read", now + Usb.timeout, lambda: not Usb.connected or (Usb.phone.out and not Usb.deaf), end)
+    pause("read", now + Usb.timeout, lambda: not Usb.connected or (len(Usb.phone.out) >= max(1, Usb.size) and not Usb.deaf), end)
 
 
 def known_phone(serial="R58M12345", vid=0x04E8):
@@ -941,7 +941,7 @@ def story_1():
     check("it asks for a phone", props["head"] == "Connect your phone", props.get("head"))
     check("with none there, the log lists what the unit has", "the unit's 3 devices: AOA1: DSK1: WAV1:" in the_log())
     # a stick may still bring your own certificate, which takes over from the built-in one
-    shutil.rmtree(os.path.join(UNIT, "UH1")); advance(6000)
+    check("nothing is put on a stick that has nothing for us", not os.listdir(os.path.join(UNIT, "UH1")), os.listdir(os.path.join(UNIT, "UH1"))); shutil.rmtree(os.path.join(UNIT, "UH1")); advance(6000)
     d = os.path.join(UNIT, "UH1", "AAProdigy"); os.makedirs(d)
     for a, b in (("unit-zone.pem", "headunit.crt"), ("unit.key", "headunit.key")): shutil.copy(os.path.join(CERTS, a), os.path.join(d, b))
     check("a stick's own certificate is taken over", until(lambda: os.path.exists(os.path.join(DATA, "user-key.pem")), 12000) and props["identity"] == 1, props["identity"]); advance(1500)
@@ -1024,10 +1024,9 @@ def story_1():
     check("the decoder is given back: %s" % (Decoder.log[-1],), Decoder.log[-1] == ("freed", 1, 0))
     p = new_phone(); plug(p); check("the next time as well", session(p))
     advance(6000)
-    logs = sorted(os.listdir(os.path.join(UNIT, "UH1", "AAProdigy")))
-    check("the logs are on the stick: %s" % logs, "view-0001.log" in logs and not [f for f in logs if f.endswith(".h264")])
-    a, b = (open(os.path.join(d, "view-0001.log"), "rb").read() for d in (os.path.join(DATA, "logs"), os.path.join(UNIT, "UH1", "AAProdigy")))
-    check("whole, but for the last seconds (%d of %d bytes)" % (len(b), len(a)), a.startswith(b) and len(b) > len(a) * .8)
+    stick = [f for _, _, f in os.walk(os.path.join(UNIT, "UH1"))]; check("nothing is written to a stick", sorted(sum(stick, [])) == ["headunit.crt", "headunit.key"], stick)
+    a, b = (open(f, "rb").read() for f in (os.path.join(DATA, "logs", "view-0001.log"), os.path.join(UNIT, "HDD3", "homebrew", "logs", "AAProdigy", "view.log")))
+    check("the shared log has all of it (%d and %d bytes)" % (len(b), len(a)), a[-3000:] in b and len(b) >= len(a))
     s = open(os.path.join(SHARED, "view.log"), "rb").read(); first, _, rest = s.partition(b"\r\n")
     check("the shared log has a first line like every app's", first == b"==== AAProdigy view, 2026-12-26 09:05:07 UTC by the unit's clock, 1 s after the unit started", first)
     check("and the same lines (%d of %d bytes)" % (len(rest), len(a)), a.endswith(rest[-2000:]) and len(rest) > len(a) * .8)
@@ -1897,6 +1896,8 @@ def story_31():
     emit("command(int,int)", 12, 3); advance(300); check("chosen again: also for the next start, with the turns", not os.path.exists(marker) and (props["mapHeld"], props["map"], props["display"]) == (0, 3, 2), props)
     p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
     for i in range(30): video(p, i); advance(33)
+    n = Usb.accessory_resets; Usb.size = 1 << 20; ok = until(lambda: "is heard again" in the_log(), 8000)      # another program wants the driver to wait for more
+    check("silenced by another program: the driver is told anew how to read, and it goes on without a new connection", ok and Usb.size == 1 and Usb.accessory_resets == n and props["stage"] == 6 and Usb.phone is p, the_log()[-600:])
     for how in ("hangs", "fails", "hangs"):
         if how == "hangs": p.silent = True; p.out = b""      # nothing comes; what is sent is taken, and never answered
         else: Usb.deaf = True
@@ -1904,6 +1905,7 @@ def story_31():
         ok = until(lambda: Usb.accessory_resets > n, 15000); gone = (now - t) / 1000; Usb.deaf = False
         ok = ok and until(lambda: Usb.connected and Usb.phone is not p, 15000); p = Usb.phone
         check("then connected anew by itself, after %.1f s" % gone, ok and gone < 10 and session(p), (gone, props["head"])); advance(62000)
+    t = the_log(); check("each time the log tells what was going on", t.count("[box] the last ") == 3 and t.count("[aa] at the end: the last word") == 3 and t.count("[link] nothing from the phone for 25") >= 3 and "< control ping answer" in t and "[link] last 50" in t, [l for l in t.split("\n") if "[box]" in l or "at the end" in l][:4])
 
 
 started = time.time()

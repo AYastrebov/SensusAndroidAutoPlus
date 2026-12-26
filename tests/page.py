@@ -76,7 +76,7 @@ SMALL = dict(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layou
 lines = "\n".join("[aa] stage: TLS handshake, line %d of the log with some words in it that make it long enough to wrap around" % i for i in range(24))
 put(version="0.1.0", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot.", lines=lines, identity=3, **FULL)
 shot("0-no-certificate")
-put(identity=2, stick=1); shot("0-bad-certificate")
+put(identity=2); shot("0-bad-certificate")
 put(identity=1, stockApp=1); shot("1-waiting")
 
 

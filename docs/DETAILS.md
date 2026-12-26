@@ -115,8 +115,11 @@ the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the ph
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs
-`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share, and a copy in `AAProdigy` on any USB stick. The service writes a few lines per drive to `view-service.log`, which goes to the stick with them. No names, numbers, titles,
-streets or addresses are in them.
+`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. Nothing is written to a USB stick. The service writes a few lines per drive to
+`view-service.log` in the app's own folder. No names, numbers, titles, streets or addresses are in them.
+
+For a connection that breaks off: `[link]` tells every five seconds how the cable is doing, and every second how a phone that has gone quiet looks to the car's driver; `[box]` lists the last 96
+transfers before the end (time, size and first bytes, which are encrypted); `[aa] at the end` says when each kind of message was last seen; `[car] processors busy` how busy the unit is.
 
 ## Names
 Up to 0.1.3 this app was called AAProdigy, and its files and folders still are. OpenAuto Prodigy itself is made for a Raspberry Pi with Qt 6; the unit has
