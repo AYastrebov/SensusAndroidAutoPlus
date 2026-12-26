@@ -1373,6 +1373,11 @@ def story_17():
         tell_car(6, 0); advance(200); tell_car(6, 1); advance(960 + 4 * k); tell_car(6, 0); advance(100); n = len(Car.played[5]); advance(150)
         kept.append(len(Car.played[5]) == n)
     check("the source that takes the sound keeps it, whenever that is", all(kept), kept.count(False)); every.clear()
+    # a finger that is down when the cable goes
+    emit("finger(int,int,int,int)", 0, 5, 5000, 5000); advance(100); check("a finger", p.touches == [(0, 0, [(314, 360, 0)])], p.touches)
+    unplug(); advance(3000); p = new_phone(); plug(p); check("the next phone", session(p))
+    emit("finger(int,int,int,int)", 0, 6, 2500, 5000); emit("finger(int,int,int,int)", 1, 6, 2500, 5000); advance(200)
+    check("does not get the finger of the last one", p.touches == [(0, 0, [(157, 360, 0)]), (1, 0, [(157, 360, 0)])], p.touches)
 
 
 started = time.time()

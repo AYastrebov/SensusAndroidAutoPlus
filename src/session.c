@@ -158,6 +158,9 @@ __attribute__((noinline)) void touch_stack(int pages)
 }
 
 /* ---- the connection ---- */
+#define FINGERS 10
+static struct { int used, id, x, y; } finger[FINGERS];
+
 void session_start(void)
 {
   static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map };
@@ -196,6 +199,7 @@ void session_open(int wireless)
   lock_in(&lk);
   started_at = stats_at = GetTickCount();
   memset(&before, 0, sizeof before);
+  memset(finger, 0, sizeof finger);                    /* one that was down when the last session broke off never came up */
   aa_start(core, &c);
   aa_driving(core, restricted ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE);
   aa_night(core, at_night);
@@ -267,8 +271,6 @@ void session_tick(void)
 }
 
 /* ---- fingers ---- */
-#define FINGERS 10
-static struct { int used, id, x, y; } finger[FINGERS];
 void session_touch(int kind, int id, int x, int y)
 {
   aa_point p[FINGERS];
