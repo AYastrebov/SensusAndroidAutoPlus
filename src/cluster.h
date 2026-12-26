@@ -16,6 +16,8 @@ void cluster_push(const u8 *p, u32 n, u32 ts, int config);
 void cluster_stop(void);
 void cluster_end(int ms);                              /* stop, and wait at most that long until the driver display has been given back */
 
+int  cluster_turn(void);                               /* puts the next turn into strip.c, for the thread that draws the map: map.c's on a 3.2. 1: there is one */
+
 typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
 
 /* clusterdec.c: one thread uses it */

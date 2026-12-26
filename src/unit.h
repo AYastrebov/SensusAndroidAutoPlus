@@ -54,7 +54,7 @@ typedef struct {
   int dpi;                                             /* what the phone is told, whatever the picture is; 0: as size says */
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
-  int map_card;                                        /* an IHU 3.0. 1: the phone draws the next turn into its live map itself, as a large card */
+  int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -193,7 +193,7 @@ void plane_repair(void);                               /* once Qt is up: what a 
 void plane_crash(void);                                /* from the crash handler */
 void plane_stop(void);                                 /* the app closes: nothing goes on the display from now on */
 int plane_busy(void);                                  /* 1: it has not been given back yet */
-int plane_draw(const u8 *y, int w, int h);             /* 0: it does not work */
+int plane_draw(const u8 *y, int w, int h, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
 

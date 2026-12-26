@@ -18,6 +18,7 @@
  *
  * All on one thread, map.c's, but for plane_check, plane_repair, plane_dare and plane_crash. */
 #include "unit.h"
+#include "strip.h"
 
 enum { W = 640, H = 480, BYTES = W * H * 4 };
 enum { FIRST = 0x1B6, SECOND = 0x1B7, ORDER = 0x27D, PLACE = 0xF0, OURS = 0x20 };      /* the driver's numbers: the two addresses of plane 2; the planes of the second output, four bits each */
@@ -315,7 +316,7 @@ static void make_tables(void)
   for (int i = 0; i < 1536; i++) t_clamp[i] = (u8)(i < 512 ? 0 : i > 767 ? 255 : i - 512);
   for (int i = 0; i < 256; i++) { t_y[i] = 298 * (i - 16) + 128; t_rv[i] = 409 * (i - 128); t_gu[i] = -100 * (i - 128); t_gv[i] = -208 * (i - 128); t_bu[i] = 516 * (i - 128); }
 }
-static void paint(u8 *to, const u8 *y, int w, int h)   /* the W x H in the middle, point for point */
+static void paint(u8 *to, const u8 *y, int w, int h, int turn)      /* the W x H in the middle, point for point; turn: our card over it */
 {
   static u32 line[W];                                  /* the memory is slow to write in small pieces */
   int left = ((w - W) / 2) & ~1, top = ((h - H) / 2) & ~1;
@@ -330,6 +331,7 @@ static void paint(u8 *to, const u8 *y, int w, int h)   /* the W x H in the middl
         line[x + k] = 0xFF000000u | (u32)t_clamp[((l + red) >> 8) + 512] << 16 | (u32)t_clamp[((l + green) >> 8) + 512] << 8 | t_clamp[((l + blue) >> 8) + 512];
       }
     }
+    if (turn) strip_row(r, line, 0, W);
     copy_fast(to, line, sizeof line);
   }
 }
@@ -341,7 +343,7 @@ static int give_up(const char *why, u32 a, u32 b)
   return 0;
 }
 
-int plane_draw(const u8 *y, int w, int h)              /* planes of w x h, then twice w/2 x h/2. 0: it does not work, now and until plane_forget */
+int plane_draw(const u8 *y, int w, int h, int turn)    /* planes of w x h, then twice w/2 x h/2. 0: it does not work, now and until plane_forget */
 {
   u32 a = 0, b = 0, order = 0, t = GetTickCount();
   if (hold || state < 0) return 0;
@@ -354,7 +356,7 @@ int plane_draw(const u8 *y, int w, int h)              /* planes of w x h, then 
     t = GetTickCount();
   }
   if (frames && t - last_at < REST) Sleep(REST - (t - last_at));      /* the other buffer may be on the display still */
-  paint(mem[next], y, w, h);
+  paint(mem[next], y, w, h, turn);
   /* only now, so that next to nothing can happen between this look and the change */
   if (!read_register(FIRST, &a) || !read_register(SECOND, &b) || !read_register(ORDER, &order)) return give_up("the display's driver does not answer", GetLastError(), 0);
   if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */

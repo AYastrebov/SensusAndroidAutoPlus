@@ -4,6 +4,7 @@
  * unit: a ninth of one core's time at most. With the switch off, none of this is started and the phone hears nothing of it.
  * Live (driver_display_map = 3, an experiment) it goes to plane.c instead, as fast as the phone draws and half of a core allows. */
 #include "unit.h"
+#include "cluster.h"
 
 void *h264bsdAlloc(void);
 u32 h264bsdInit(void *s, u32 no_reordering), h264bsdDecode(void *s, u8 *p, u32 n, u32 id, u32 *used), h264bsdPicWidth(void *s), h264bsdPicHeight(void *s);
@@ -107,7 +108,7 @@ static int live(const u8 *y, u32 w, u32 h)
 {
   if (g_set.map != MAP_LIVE || !session_map_wide()) { if (drawing) { plane_close(); drawing = 0; } return -1; }
   int any = lit(y, w, h), was = drawing;
-  drawing = any && plane_draw(y, (int)w, (int)h);
+  drawing = any && plane_draw(y, (int)w, (int)h, cluster_turn());
   if (was && !any) plane_close();
   if (drawing) { lock_in(&lk); ready = 0; lock_out(&lk); }      /* the cover stays beside it */
   return drawing ? 1 : any ? -1 : 0;

@@ -10,7 +10,7 @@ static ui_state ui;
 static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
 static int part = 10000, part_h, look;                 /* session_part; the lines shown; look: tell the log whether the phone took the new layout */
 static u32 stats_at, started_at, part_at;
-static int map_ours, map_over;                         /* an IHU 3.0: this session's map goes to cluster.c; over: not in this session any more */
+static int map_ours, map_over;                         /* an IHU 3.0 with the live map: this session's map goes to cluster.c; over: not in this session any more */
 static u32 map_quiet;                                  /* since when the phone has stopped it, 0: it has not */
 static aa_counts before;
 
@@ -246,9 +246,10 @@ void session_open(int wireless)
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
   map_wide = g_set.map == MAP_LIVE;
   c.map_w = map_wide ? AA_MAP_LIVE_W : AA_MAP_H;
-  map_ours = c.map_dpi && map_wide && old_unit();
+  map_wide = map_wide && c.map_dpi;
+  map_ours = map_wide && old_unit();                   /* a 3.2 has the same map, and shows it with map.c and plane.c */
   map_over = 0; map_quiet = 0; turn_ours = 0;
-  if (map_ours) {                                      /* seen in a car */
+  if (map_wide) {                                      /* seen in a car with a 3.0 */
     c.map_beside = 1;
     c.map_dpi = 140;
     c.map_edge_x = 80; c.map_edge_top = c.map_edge_y = 44;     /* the gauges lie over both sides, and the car cuts some rows off above and below: measured on photographs */
