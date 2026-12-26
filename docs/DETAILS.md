@@ -85,8 +85,10 @@ instead, when no route runs. If the app ends while the live map is starting, it 
 - **It only shows if you change the driver display application to Map** in the car.
 - When the phone draws nothing, the live map is switched off or the phone is gone, the navigation's map is back at once.
 
-**The live map on an IHU 3.0** goes another way, and has been seen in a car. The picture is decoded by FFmpeg's H.264 decoder (`src/clusterdec.c`), whose ARM code makes it
-about 12 pictures a second there, and drawn on the surface that the unit has for that display (`src/clusterout.c`), by a thread that everything else goes before. The
+**The live map on an IHU 3.0** goes another way, and has been seen in a car. The picture is decoded by FFmpeg's H.264 decoder (`src/clusterdec.c`), with its ARM code,
+and drawn on the surface that the unit has for that display (`src/clusterout.c`), by a thread that everything else goes before. Up to 3.0.0 that made about 12 pictures a second in the car, 53 to 91 ms each.
+Since 3.0.1-beta the colours are worked out sixteen points at a time here too (`src/convert.c`), the phone has its answer as soon as a picture is decoded, and what is late is not drawn. How many a second that makes in the car is not known yet:
+the log says it every five seconds (`[cluster] last ...`), and how often somebody else, such as the car's navigation, drew on the same surface (`[surface] the last 300 pictures ...`). The
 phone is told which part the gauges cover. The app asks it for protocol version 4.3, the lowest from which on the phone leaves its large card with the next turn out
 of the map when it is told so; sign, distance and street are drawn by the app instead, small, over the upper edge (`src/strip.c`). If the phone refuses 4.3, or with
 `map_card = 1`, 1.6 is asked for and the phone draws its card. **A 3.1 and a 3.2 have the same look**: the same is asked of the phone, and `src/plane.c` lays our card into the
