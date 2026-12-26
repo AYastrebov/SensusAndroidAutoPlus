@@ -186,6 +186,8 @@ int map_take(u8 *to);                                  /* 1: a new one, MAP_BYTE
 void map_end(void);                                    /* the app closes */
 
 /* ---- plane.c: the live map, on the driver display itself. All on map.c's thread but for the first two. ---- */
+typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
+void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
 int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */
@@ -193,7 +195,7 @@ void plane_repair(void);                               /* once Qt is up: what a 
 void plane_crash(void);                                /* from the crash handler */
 void plane_stop(void);                                 /* the app closes: nothing goes on the display from now on */
 int plane_busy(void);                                  /* 1: it has not been given back yet */
-int plane_draw(const u8 *y, int w, int h);             /* 0: it does not work */
+int plane_draw(const cluster_picture *p);             /* 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
 

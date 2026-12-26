@@ -325,7 +325,7 @@ def main():
     # ---- the live map: wider, and one picture more may be on its way ----
     p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240, map_w=640))); talk(u, p); v = unpb(one(p.services[11][1], 4)); ui = unpb(one(v, 11))
     check("the live map: 640x480 in the middle", dict(v)[3] == 160 and dict(unpb(one(ui, 1)))[3] == dict(unpb(one(ui, 1)))[4] == 80 and dict(v)[1] == 1, v)
-    p.open_all(); talk(u, p); check("two pictures ahead", (2, 2) in p.last(11, 0x8003), p.last(11, 0x8003))
+    p.open_all(); talk(u, p); check("three pictures ahead", (2, 3) in p.last(11, 0x8003), p.last(11, 0x8003))
 
     # ---- the small map ----
     MAP = 11

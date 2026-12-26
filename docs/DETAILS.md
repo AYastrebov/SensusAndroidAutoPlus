@@ -70,16 +70,17 @@ sound, so with the radio on it probably shows the radio. An **8-inch driver disp
 
 **The still map** (`driver_display_map` 1 or 2): a small map from the phone takes the place of the cover, as a still every 2.5 seconds. 1: only while the phone does not guide, then the turn's sign is there as before. 2: also during a route, instead of the sign; the turn stays there in words. It is no moving map:
 the car shrinks every picture there to 100 x 100 points and takes them one by one. Android Auto has a second, small screen for driver displays, and the app offers the phone that
-screen with the next connection after it is switched on. Its pictures are decoded on the processor (h264bsd), so the big picture's decoder is not touched; the phone is held to 2.5 a second,
+screen with the next connection after it is switched on. Its pictures are decoded on the processor (FFmpeg's decoder, `src/clusterdec.c`), so the big picture's decoder is not touched; the phone is held to 2.5 a second,
 or fewer on a slow unit. Off, the phone is not told of it and nothing of it runs. If the phone draws nothing there, the cover or the sign stays. `map_dpi` in the settings file (120 to 480, usually 240)
 makes things on it larger or smaller. In the log: `[map]`.
 
 **The live map** (*Maps on the driver display*, `driver_display_map = 3`): **an experiment.** A 3.0 goes another way, see below. On a 3.2 it has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Switch it off if that happens to you; the still map does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
-map, 640x480, on the plane that the unit's own navigation uses for that display (`src/plane.c`; how it is reached was read in the code of a 3.2). It is still decoded on the processor,
-which gets half of one core at most; how many pictures a second that gives on the unit is not known. Anything unexpected (another kind of display, another size, other addresses) and the small still map is shown
+map, 640x480, on the plane that the unit's own navigation uses for that display (`src/plane.c`; how it is reached was read in the code of a 3.2). It is decoded on the processor
+(FFmpeg's decoder with its ARM code, since 2.5.0; before, a plain one that needed five times the work in the emulator) and turned into colours sixteen points at a time (`src/convert.c`). The phone sends up to 30 a second; each is
+answered as soon as it is decoded, and if several wait, only the newest is drawn, so that the map does not fall behind. Every five seconds the log says how many came and were shown and how long they took (`[map] last ...`). How many a second the unit manages in the car is not known yet. Anything unexpected (another kind of display, another size, other addresses) and the small still map is shown
 instead, when no route runs. If the app ends while the live map is starting, it is left alone until the switch is turned off and on. What to know:
 - The map has two buffers of its own, and while it is live the display reads those instead of the navigation's (two addresses in the display's registers). The navigation goes on drawing into its own, unseen, so the two no longer
-  take turns as in 2.0.0. **This way has not run in a car.** It writes only after it has found the car's own addresses in those registers; if the car or another program changes them, it says so in the log (`[plane]`) or gives up.
+  take turns as in 2.0.0. This way has run in a car (2.4.0-beta). It writes only after it has found the car's own addresses in those registers; if the car or another program changes them, it says so in the log (`[plane]`) or gives up.
 - The addresses are put back when the map ends, by the crash handler if the program crashes, and at the next start if it was killed (`data\plane.own` is the note of it). Until then a killed app leaves its last picture there.
 - **It only shows if you change the driver display application to Map** in the car.
 - When the phone draws nothing, the live map is switched off or the phone is gone, the navigation's map is back at once.

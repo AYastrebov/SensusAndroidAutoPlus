@@ -16,9 +16,7 @@ void cluster_push(const u8 *p, u32 n, u32 ts, int config);
 void cluster_stop(void);
 void cluster_end(int ms);                              /* stop, and wait at most that long until the driver display has been given back */
 
-typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
-
-/* clusterdec.c: one thread uses it */
+/* clusterdec.c: one thread uses it: cluster.c's on an IHU 3.0, map.c's on the others */
 int  clusterdec_open(void);                             /* 1 = ready */
 int  clusterdec_push(const u8 *p, u32 n, cluster_picture *out);     /* start codes in front. 1 = a picture, valid until the next call; 0 = none yet; -1 = broken: needs a key frame */
 void clusterdec_close(void);

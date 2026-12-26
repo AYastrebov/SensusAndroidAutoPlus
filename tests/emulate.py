@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..31, 101..115> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..40, 101..116> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -1729,6 +1729,20 @@ def live_map(part):
         Plane.kind = 0; emit("command(int,int)", 12, 3); p = connect(); begin(); draw(1000); check("asked which display it has", "?GetCombinedInstrument@APS_SharedMemoryCarConfigGetter@@QAAEXZ" in called and not Plane.frames)
         Plane.kind = 2; check("closed in the middle of that", close()); check("nothing of ours came on the display", Plane.whose() == "car" and not Plane.frames, Plane.regs)
         advance(4000); check("nor after that", Plane.whose() == "car" and not Plane.frames, Plane.regs); check("and it does not count as a crash", not os.path.exists(marker)); return
+    if part == 7:
+        emit("command(int,int)", 12, 3); p = connect(); begin(); draw(1000); n, a = len(Plane.frames), p.acks[11]
+        for i in range(60): p.data(11, 0, frames[state["i"] % len(frames)]); state["i"] += 1; state["sent"] += 1; advance(33)
+        check("30 pictures a second: every one is shown, and answered before the next", len(Plane.frames) - n >= 59 and state["sent"] == p.acks[11], (len(Plane.frames) - n, state["sent"], p.acks[11]))
+        n = len(Plane.frames)
+        for k in range(20):
+            for i in range(3): p.data(11, 0, frames[state["i"] % len(frames)]); state["i"] += 1; state["sent"] += 1
+            advance(100)
+        check("three at once, twenty times: all are answered, and those that are late already are not drawn", state["sent"] == p.acks[11] and 20 <= len(Plane.frames) - n < 60 and colours(Plane.frames[-1][1]), (len(Plane.frames) - n, state["sent"], p.acks[11]))
+        wanted = lambda: sum(x[0] == 11 and x[2] == 0x8008 for x in p.got); n, told = len(Plane.frames), wanted()
+        p.data(11, 0, b"\0\0\0\1\x41" + b"\x9a" * 300); state["sent"] += 1; advance(300)
+        check("a damaged picture: answered, and the phone is asked for a whole one", state["sent"] == p.acks[11] and wanted() > told and mine(), (state["sent"], p.acks[11], wanted() - told))
+        state["i"] = 0; draw(500); check("with that the map goes on", len(Plane.frames) > n + 5 and colours(Plane.frames[-1][1]), len(Plane.frames) - n)
+        advance(5000); draw(200); check("the log has the figures", " shown, " in the_log() and "passed over" in the_log()); return
     if part == 6:
         emit("command(int,int)", 12, 3); p = connect(); begin(); draw(1000); check("it is on the display", mine())
         check("the app is closed: the car's map is back before the program ends", close() and given_back(), (Plane.regs, Plane.pieces)); return
@@ -2005,6 +2019,11 @@ def story_38():
 def story_39():
     """the live map: the app is closed while the map is on the display"""
     live_map(6)
+
+
+def story_40():
+    """the live map keeps up: every picture of thirty a second, a backlog, a damaged picture"""
+    live_map(7)
 
 
 started = time.time()

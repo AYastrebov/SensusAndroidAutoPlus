@@ -1,6 +1,6 @@
 /* plane.c - the live map: draws the phone's second picture on the plane that the unit's own navigation uses for the driver display.
  *
- * NOT TRIED IN A CAR in this form. All of it was read in the unit's code (IHU 3.2): "surface 1" of GraphicsLib.dll is a plane of 640x480
+ * It has run in a car in this form (2.4.0-beta, an IHU 3.2). All of it was read in the unit's code (IHU 3.2): "surface 1" of GraphicsLib.dll is a plane of 640x480
  * on the second display output. It has two buffers, and the navigation draws into them whenever it likes. A map drawn into the same two
  * flickers, as a car has shown: every picture of the navigation brings its own map back.
  *
@@ -306,30 +306,14 @@ static int open_it(void)
   return 1;
 }
 
-/* ---- the picture: BT.601, 16 to 235, into blue, green, red and opaque ---- */
-static int t_y[256], t_rv[256], t_gu[256], t_gv[256], t_bu[256];
-static u8 t_clamp[1536];                               /* of -512 to 1023: blue reaches -277 and 535 */
-static void make_tables(void)
+/* ---- the picture ---- */
+static void paint(u8 *to, const cluster_picture *p)    /* the W x H in the middle, point for point */
 {
-  if (t_y[255]) return;
-  for (int i = 0; i < 1536; i++) t_clamp[i] = (u8)(i < 512 ? 0 : i > 767 ? 255 : i - 512);
-  for (int i = 0; i < 256; i++) { t_y[i] = 298 * (i - 16) + 128; t_rv[i] = 409 * (i - 128); t_gu[i] = -100 * (i - 128); t_gv[i] = -208 * (i - 128); t_bu[i] = 516 * (i - 128); }
-}
-static void paint(u8 *to, const u8 *y, int w, int h)   /* the W x H in the middle, point for point */
-{
-  static u32 line[W];                                  /* the memory is slow to write in small pieces */
-  int left = ((w - W) / 2) & ~1, top = ((h - H) / 2) & ~1;
-  const u8 *u = y + w * h, *v = u + w * h / 4;
+  static u32 line[W] __attribute__((aligned(64)));     /* the memory is slow to write in small pieces */
+  int left = ((p->w - W) / 2) & ~1, top = ((p->h - H) / 2) & ~1;
   for (int r = 0; r < H; r++, to += W * 4) {
-    const u8 *a = y + (top + r) * w + left;
-    u32 at = (u32)((top + r) / 2 * (w / 2) + left / 2);
-    for (int x = 0; x < W; x += 2) {
-      int p = u[at + (u32)x / 2], q = v[at + (u32)x / 2], red = t_rv[q], green = t_gu[p] + t_gv[q], blue = t_bu[p];
-      for (int k = 0; k < 2; k++) {
-        int l = t_y[a[x + k]];
-        line[x + k] = 0xFF000000u | (u32)t_clamp[((l + red) >> 8) + 512] << 16 | (u32)t_clamp[((l + green) >> 8) + 512] << 8 | t_clamp[((l + blue) >> 8) + 512];
-      }
-    }
+    int c = (top + r) / 2 * p->uv_row + left / 2;
+    row_to_bgra(line, p->y + (top + r) * p->y_row + left, p->u + c, p->v + c, W);
     copy_fast(to, line, sizeof line);
   }
 }
@@ -341,20 +325,19 @@ static int give_up(const char *why, u32 a, u32 b)
   return 0;
 }
 
-int plane_draw(const u8 *y, int w, int h)              /* planes of w x h, then twice w/2 x h/2. 0: it does not work, now and until plane_forget */
+int plane_draw(const cluster_picture *p)               /* 0: it does not work, now and until plane_forget */
 {
   u32 a = 0, b = 0, order = 0, t = GetTickCount();
   if (hold || state < 0) return 0;
   if (stop) return ours ? give_up("the program ends, or something in it has crashed", 0, 0) : 0;
-  if (w < W || h < H) return 0;
+  if (p->w < W || p->h < H) return 0;
   if (!state) {
-    make_tables();
     state = open_it() ? 1 : -1;
     if (state < 0) { mark(0); LOGE("[plane] no live map: the still one instead"); return 0; }
     t = GetTickCount();
   }
   if (frames && t - last_at < REST) Sleep(REST - (t - last_at));      /* the other buffer may be on the display still */
-  paint(mem[next], y, w, h);
+  paint(mem[next], p);
   /* only now, so that next to nothing can happen between this look and the change */
   if (!read_register(FIRST, &a) || !read_register(SECOND, &b) || !read_register(ORDER, &order)) return give_up("the display's driver does not answer", GetLastError(), 0);
   if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */
