@@ -77,7 +77,7 @@ map, 640x480, on the plane that the unit's own navigation uses for that display 
 which gets half of one core at most; how many pictures a second that gives on the unit is not known. Anything unexpected (another kind of display, another size, an OpenGL error) and the small still map is shown
 instead, when no route runs. If the app ends while the live map is starting, it is left alone until *Live* is chosen anew. What to know:
 - The navigation draws into the same place. With its own map live, the two may take turns. `[plane]` in the log says how many frames were not seen on the display.
-- The display probably shows that place only with the navigation chosen in the car's settings (My Car, Displays).
+- **It only shows if you change the driver display application to Map** in the car.
 - When the phone draws nothing, the live map is switched off or the phone is gone, the place is wiped, and the navigation's map is back when it draws next.
 
 **The live map on an IHU 3.0** goes another way, and has been seen in a car. The picture is decoded by FFmpeg's H.264 decoder (`src/clusterdec.c`), whose ARM code makes it
