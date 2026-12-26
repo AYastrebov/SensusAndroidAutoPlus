@@ -216,7 +216,7 @@ static void send_services(aa *s)
   /* the map for the driver display: a second screen, of the kind "cluster", as LIVI offers it; with keys of its own, of which there are none */
   if (c->map_dpi) {
     u8 b3[64], b4[32]; pbw ui, in;
-    int side = (AA_MAP_W - AA_MAP_H) / 2;
+    int side = (AA_MAP_W - c->map_w) / 2;
     pb_init(&in, b4, sizeof b4);
     pb_int(&in, 1, 0); pb_int(&in, 2, 0); pb_int(&in, 3, side); pb_int(&in, 4, side);
     pb_init(&ui, b3, sizeof b3);
@@ -461,7 +461,7 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
   case S_SETUP:
     say(s, AA_INFO, "[aa] %s: setup, kind %d", channel_name[ch], (int)pb_get(p, n, 1, 0));
     pb_int(&w, 1, 2);                                  /* ready */
-    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC || ch == CH_MAP ? 1 : 4);
+    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_w > AA_MAP_H ? 2 : 1 : 4);
     pb_int(&w, 3, 0);
     send_pb(s, ch, S_CONFIG, &w);
     if (ch == CH_VIDEO) { s->video_started = 0; send_video_focus(s, 0); }

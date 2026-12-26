@@ -72,6 +72,7 @@ static void on_log(void *c, int level, const char *t) { (void)c; log_line(level,
 static u32 on_ms(void *c) { (void)c; return GetTickCount(); }
 static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
+static volatile int map_wide;                          /* this session's map has the live one's size */
 static void on_map(void *c, const u8 *p, u32 n, int config) { (void)c; map_push(p, n, config); }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
@@ -195,6 +196,8 @@ void session_open(int wireless)
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
+  map_wide = g_set.map == MAP_LIVE;
+  c.map_w = map_wide ? AA_MAP_LIVE_W : AA_MAP_H;
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
@@ -220,6 +223,7 @@ void session_bye(void) { lock_in(&lk); aa_bye(core); lock_out(&lk); }
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
 void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
+int session_map_wide(void) { return map_wide; }
 void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); lock_out(&lk); }
 void session_map(int on) { if (!core) return; lock_in(&lk); aa_map(core, on); map_start(on); lock_out(&lk); }
 void session_map_again(void) { lock_in(&lk); aa_map_again(core); lock_out(&lk); }

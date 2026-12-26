@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..21> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..22> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -289,6 +289,12 @@ def omx_state(new):
     later(u32(Decoder.cb), Decoder.comp, 0, 0, 0, new, 0)
 
 
+class Plane:
+    size, buffers, show, window, owner, unit, canvas, corners, fails, other = (640, 480), [0x30000000, 0x3012C000], False, 0, None, 0, None, None, "", False
+    calls, frames, texture = [], [], {}
+    kind = 2                                             # of the driver display: 1 is the 8-inch one, 2 the 12.3-inch one
+
+
 def on_call(_uc, at, _size, _):
     global updates, last_error
     n = names[(at - STUBS) // 4]
@@ -525,6 +531,32 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?registerApp"): tiles.append(wstr(u32(arg(1))))
     elif n.startswith("?type@QEvent"): r = u32(arg(0))
     elif n.startswith("?key@QKeyEvent"): r = u32(arg(0) + 4)
+    # the driver display's plane, two buffers, and the second drawing context; Plane.other draws in between, as the navigation may
+    elif n == "NGFX_GetSurfaceInfo": assert (arg(0), arg(1)) == (0, 1); w32(arg(2), *Plane.size, 0, *Plane.buffers, 0)
+    elif n == "NGFX_Show": assert arg(0) == 1; Plane.show = True
+    elif n.startswith("egl"):
+        assert current is not gui, "Qt's own thread"
+        Plane.calls.append(n)
+        if n == Plane.fails: r = 0
+        elif n == "eglChooseConfig": w32(arg(2), 0x51); w32(arg(4), 1); r = 1
+        elif n == "eglCreateWindowSurface": assert (u32(arg(2)), u32(arg(2) + 4), u32(arg(2) + 8), u32(arg(2) + 12)) == (640, 480, *Plane.buffers); Plane.window = arg(2); r = 0x53
+        elif n == "eglMakeCurrent": Plane.owner = current if arg(3) else None; r = 1
+        elif n == "eglSwapBuffers":
+            assert Plane.owner is current; Plane.buffers.reverse(); Plane.frames.append((now, Plane.canvas)); Plane.canvas = None; r = 1
+            if Plane.other: Plane.buffers.reverse()
+        elif n == "eglGetError": r = 0x3000
+        else: r = 0x52
+    elif n.startswith("gl") and Plane.owner is current:
+        if n in ("glGetShaderiv", "glGetProgramiv"): w32(arg(2), 1)
+        elif n in ("glCreateShader", "glCreateProgram"): r = 6
+        elif n == "glActiveTexture": Plane.unit = arg(0) - 0x84C0
+        elif n in ("glTexImage2D", "glTexSubImage2D"):
+            w, h = (arg(3), arg(4)) if n == "glTexImage2D" else (arg(4), arg(5))
+            Plane.texture[Plane.unit] = (w, h, bytes(uc.mem_read(arg(8), w * h)))
+        elif n == "glVertexAttribPointer": Plane.corners = struct.unpack("<16f", uc.mem_read(arg(5), 64))
+        elif n == "glViewport": assert tuple(arg(i) for i in range(4)) == (0, 0, 640, 480)
+        elif n == "glDrawArrays": Plane.canvas = (dict(Plane.texture), Plane.corners)
+        elif n == "glClear": Plane.canvas = "clear"
     # OpenGL ES
     elif n.startswith("gl"):
         gl_calls[n] = gl_calls.get(n, 0) + 1
@@ -592,6 +624,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?RequestSetMuteStatus"): Car.log.append(("mute", arg(1))); r = 1
     elif n.startswith("?ReportStoppedOut"): Car.log.append(("stopped",)); r = 1
     elif n.startswith("?GetNightMode"): r = Car.night
+    elif n.startswith("?GetCombinedInstrument"): r = Plane.kind
     elif n.startswith("??0"): r = arg(0)
     uc.reg_write(R[0], r & 0xFFFFFFFF)
 
@@ -1448,6 +1481,75 @@ def story_21():
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("full_screen = 0\r\n")
     resume = 1; start(2); advance(20000); place(3); advance(15000); check("it never asks", not full_asked and props["fullScreen"] == 0, full_asked)
     emit("fullScreenAsked()"); advance(200); check("the button still does", len(full_asked) == 1)
+
+
+def story_22():
+    """the live map, on the driver display's own plane: a test that the user has to choose"""
+    def pieces(name):
+        b = open(os.path.join(HERE, "tests", name), "rb").read(); at = [m.start() for m in re.finditer(b"\0\0\0?\1(?=[\x65\x41\x61\x21])", b)] + [len(b)]
+        return b[:at[0]], [b[i:j] for i, j in zip(at, at[1:])]
+    head, frames = pieces("map.h264"); black = pieces("map-black.h264")
+    state = dict(i=0, sent=0); marker = os.path.join(DATA, "plane.try")
+
+    def draw(ms):
+        end = now + ms
+        while now < end:
+            if state["sent"] - p.acks.get(11, 0) < 2:
+                p.data(11, 0, frames[state["i"] % len(frames)]); state["i"] += 1; state["sent"] += 1
+            advance(10)
+
+    def begin(h=head):
+        state.update(i=0, sent=p.acks.get(11, 0) + 1); p.message(11, 0x8001, pb((1, 0), (2, 0))); p.message(11, 1, h)
+
+    def connect():
+        global_phone = new_phone(); plug(global_phone); assert session(global_phone); advance(500); return global_phone
+
+    def seen(frame):
+        """what the shader makes of it, by its corners: the brightness and colours at a point of the display, from the top left"""
+        textures, c = frame
+        left, right, top, bottom = c[2], c[6], c[11], c[3]
+        assert (c[0], c[1], c[4], c[5], c[8], c[9]) == (-1, -1, 1, -1, -1, 1)
+
+        def at(x, y):
+            out = []
+            for k in range(3):
+                w, h, b = textures[k]; out.append(b[int((top + (bottom - top) * (y + .5) / 480) * h) * w + int((left + (right - left) * (x + .5) / 640) * w)])
+            l, d, e = (out[0] - 16) * 1.164, out[1] - 128, out[2] - 128
+            return tuple(max(0, min(255, round(v))) for v in (l + 1.596 * e, l - .392 * d - .813 * e, l + 2.017 * d))
+        return at
+    near = lambda c, d: all(abs(a - b) < 14 for a, b in zip(c, d))
+
+    def colours(frame):                                  # the test picture has them in the corners of its middle square, 80 from the edge here
+        a = seen(frame); return near(a(120, 40), (250, 20, 40)) and near(a(520, 40), (20, 200, 40)) and near(a(120, 440), (40, 80, 250)) and near(a(520, 440), (240, 220, 50))
+    song = lambda: p.message(10, 0x8003, pb((1, "One"), (2, "Band"), (3, "Album")))
+    start(); place(4); advance(2500)
+    emit("command(int,int)", 12, 1); p = connect(); begin(); draw(1500)
+    check("the small still map touches nothing of it", not Plane.calls and "GraphicsLib" not in str(files.values()) and p.acks[11] > 1)
+    emit("command(int,int)", 12, 3); draw(800); check("live is kept, and waits for the next connection", not Plane.calls and "driver_display_map = 3" in open(os.path.join(DATA, "settings.txt")).read())
+    unplug(); advance(2500); p = connect(); song()
+    begin(black[0]); p.data(11, 0, black[1][0]); state["sent"] += 1; advance(600); check("nothing drawn by the phone: the navigation keeps the display", not Plane.frames and not Plane.calls)
+    begin(); draw(100); check("a mark while it starts", os.path.exists(marker))
+    draw(3900); ours = [f for f in Plane.frames if f[1] != "clear"]
+    check("the live map: %d frames in 4 s, the plane is on" % len(ours), len(ours) > 60 and Plane.show, len(ours))
+    check("the 640x480 in the middle, the right way up, in the right colours", colours(ours[-1][1]), [seen(ours[-1][1])(x, y) for x, y in ((120, 40), (520, 40), (120, 440), (520, 440))])
+    check("every picture is answered for once", 0 <= state["sent"] - p.acks[11] <= 2, (state["sent"], p.acks[11]))
+    check("the mark is gone", not os.path.exists(marker))
+    check("the cover's place is left to the song", Dim.shown[-1][1][3] == "One" and not Dim.shown[-1][2].endswith(".img"), Dim.shown[-1][1:3])
+    big = gl_calls.get("glDrawArrays", 0); p.message(1, 0x8001, pb((1, 1), (2, 0))) if not big else None
+    n = len(Plane.frames); begin(black[0]); p.data(11, 0, black[1][0]); state["sent"] += 1; advance(500); wiped = [f[1] for f in Plane.frames[n:]][-3:]
+    check("the phone draws no map any more: wiped, given back", wiped == ["clear"] * 3 and Plane.owner is None and Plane.calls[-1] == "eglDestroyContext", wiped)
+    begin(); draw(1000); check("and here again", Plane.frames[-1][1] != "clear" and colours(Plane.frames[-1][1]))
+    Plane.other = True; draw(1500); Plane.other = False
+    n = len(Plane.frames); emit("command(int,int)", 12, 0); advance(600); check("switched off: wiped at once", [f[1] for f in Plane.frames[-3:]] == ["clear"] * 3 and Plane.owner is None)
+    lost = re.findall(r"closed after (\d+) frames, (\d+) of them not seen", the_log()); check("the log tells when another draws there too: %s" % lost[-1:], int(lost[0][1]) == 0 and int(lost[-1][1]) > 10, lost)
+    emit("command(int,int)", 12, 3); unplug(); advance(2500)
+    for what, change in (("the 8-inch display", dict(kind=1)), ("another size", dict(size=(800, 480))), ("no window surface", dict(fails="eglCreateWindowSurface")), ("no context", dict(fails="eglCreateContext")), ("a swap that fails", dict(fails="eglSwapBuffers"))):
+        old = {k: getattr(Plane, k) for k in change}; [setattr(Plane, k, v) for k, v in change.items()]
+        n = len(Plane.frames); p = connect(); song(); p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); begin(); draw(4000)
+        check("%s: the small still map instead" % what, len(Plane.frames) == n and Dim.shown[-1][2].endswith(".img") and Plane.owner is None and not os.path.exists(marker), (len(Plane.frames) - n, Dim.shown[-1][1:3]))
+        [setattr(Plane, k, v) for k, v in old.items()]; unplug(); advance(2500)
+    Plane.kind = 0; p = connect(); begin(); draw(1000); check("and with the next connection it works again, also if the unit does not say which display it has", colours(Plane.frames[-1][1])); unplug(); advance(2500)
+    check("the cable is pulled: wiped", [f[1] for f in Plane.frames[-3:]] == ["clear"] * 3 and Plane.owner is None)
 
 
 started = time.time()

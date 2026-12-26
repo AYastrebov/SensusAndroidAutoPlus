@@ -47,7 +47,7 @@ Item {
     property int wireless: 1
     property int display: 2
     property int fullScreen: 1                     // by itself, when it is opened and when the car starts
-    property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always
+    property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
@@ -267,7 +267,7 @@ Item {
             Choice { width: parent.width; name: "Microphone"; flip: true; now: plane.mic; what: 7 }
             Choice { width: parent.width; name: "Full screen by itself"; hint: "Also when the car starts"; flip: true; now: plane.fullScreen; what: 14 }
             Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
-            Choice { width: parent.width; name: "Map on it"; hint: "Replaces the cover"; values: [0, 1, 2]; texts: ["Off", "No route", "Always"]; now: plane.map; what: 12 }
+            Choice { width: parent.width; name: "Map on it"; hint: "Live: a test"; values: [0, 1, 2, 3]; texts: ["Off", "No route", "Always", "Live"]; now: plane.map; what: 12 }
             Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours, full screen and the driver display change at once, the rest with the next connection: Home, then Try again." }
         }
 
