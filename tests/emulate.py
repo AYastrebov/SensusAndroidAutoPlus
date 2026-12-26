@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..40, 101..118> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..40, 101..119> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -677,7 +677,7 @@ def on_call(_uc, at, _size, _):
         v = Map.answers.pop(0) if Map.answers else 1
         return pause("the map's decoder", now + Map.takes, lambda: False, lambda: v)
     elif n == "test_out_open": assert Map.by is current and not Map.out; Map.out = r = 1
-    elif n == "test_out_draw": assert Map.out and Map.by is current; Map.drawn.append([arg(i) for i in range(4)]); r = int(Map.can_draw)
+    elif n == "test_out_draw": assert Map.out and Map.by is current; Map.drawn.append([arg(i) for i in range(4)]); Map.last.append(len(Map.got)); v = int(Map.can_draw); return pause("the driver display", now + Map.draws, lambda: False, lambda: v)
     elif n == "test_out_close": assert Map.out and Map.by is current; Map.out = 0; Map.log.append("out closed")
     # QtVictoriaIF, AppSettingLib
     elif n.startswith("?GetInstance@QVICIF"): r = 0x7000F100
@@ -698,7 +698,7 @@ def on_call(_uc, at, _size, _):
     uc.reg_write(R[0], r & 0xFFFFFFFF)
 
 
-class Map: dec, out, can_open, can_draw, takes, got, drawn, answers, log, by = 0, 0, True, True, 5, [], [], [], [], None
+class Map: dec, out, can_open, can_draw, takes, draws, got, drawn, last, answers, log, by = 0, 0, True, True, 5, 0, [], [], [], [], [], None
 class Dim: ready, takes, asked, shown, image, points, freed = False, True, [], [], None, None, 0
 
 
@@ -2123,6 +2123,31 @@ def story_115():
 def story_117():
     """the live map on a 3.2 looks as it does on a 3.0: our small card in place of the phone's, and room for the gauges"""
     live_map(7)
+
+
+def story_119():
+    """a display that is slow to draw on, on an IHU 3.0: every picture is decoded, and what is late is passed over"""
+    want_map(); s = make_30(); start(); place(4); advance(4000); p = new_phone(); plug(p); check("up", session(p)); with_map(p); advance(500)
+    def send(ms, step=33):                               # as a phone: a picture every 33 ms, and never more than two without an answer
+        n, t, end = 0, now, now + ms
+        while now < end:
+            if now >= t and sent[0] - p.acks[11] < 2: map_part(p, n); sent[0] += 1; n += 1; t = max(t + step, now)
+            advance(3)
+        return n
+    sent, Map.draws, a, d = [p.acks[11]], 60, len(Map.got), len(Map.drawn); n = send(3000); advance(300)
+    got, drawn_, at = len(Map.got) - a, len(Map.drawn) - d, Map.last[d:]
+    check("the phone can send nearly all of its 30 a second: %d in 3 s" % n, n >= 75, n)
+    check("all are decoded, one after the other, and each is answered for once", got == n and p.acks[11] == sent[0], (got, n, p.acks[11], sent[0]))
+    check("about as many are drawn as the display takes, never one twice: %d" % drawn_, 38 <= drawn_ <= 50 and at == sorted(set(at)), (drawn_, at[:20]))
+    check("the newest is on the display at the end", Map.last[-1] == len(Map.got), (Map.last[-1], len(Map.got)))
+    Map.draws, a, d = 0, len(Map.got), len(Map.drawn); n = send(2000); advance(200)
+    check("a quick one shows them all", len(Map.drawn) - d == len(Map.got) - a == n >= 55, (n, len(Map.got) - a, len(Map.drawn) - d))
+    Map.takes, Map.draws, a, d = 45, 15, len(Map.got), len(Map.drawn); n = send(3000); advance(300)
+    check("a slow decoder: nothing is won by leaving pictures out, so all are drawn: %d in 3 s" % (len(Map.drawn) - d), len(Map.drawn) - d == len(Map.got) - a == n >= 44, (n, len(Map.got) - a, len(Map.drawn) - d))
+    Map.takes = 5; map_part(p, 0); sent[0] += 1; advance(300)
+    Map.can_draw, Map.draws = False, 20; a = p.acks[11]; map_part(p, 1); map_part(p, 2); advance(600); map_part(p, 3); advance(300)
+    check("it cannot be drawn any more: given up, and still one answer for each", p.acks[11] == a + 3 and not Map.out and not Map.dec, (p.acks[11] - a, Map.out, Map.dec))
+    check("the log says how it went", "passed over" in the_log())
 
 
 def story_118():
