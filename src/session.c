@@ -209,6 +209,7 @@ void session_mic(const short *pcm, int samples) { lock_in(&lk); aa_mic(core, pcm
 void session_driving(int r) { restricted = r; if (!core) return; lock_in(&lk); aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
 void session_night(int n) { at_night = n; if (!core) return; lock_in(&lk); aa_night(core, n); lock_out(&lk); }
 void session_key(int code) { lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
+int session_voice(void) { if (!core) return 0; lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
 void session_screen(int ours)
 {
   if (ours == on_screen) return;

@@ -76,6 +76,7 @@ int aa_stage_of(const aa *s);
 
 void aa_touch(aa *s, int action, int index, const aa_point *p, int n);
 void aa_key(aa *s, int code, int down);
+int aa_voice(aa *s);                                   /* starts the assistant, as the voice button held in a car: 1 asked, -1 it listens already, 0 no phone */
 void aa_video_focus(aa *s, int ours);                  /* 1: show us, 0: the screen is another's */
 void aa_video_done(aa *s, int frames);                 /* so many have been decoded */
 void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itself: not the answer to a wish of the phone */

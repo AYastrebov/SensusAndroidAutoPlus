@@ -35,7 +35,7 @@ def build():
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
+    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
     subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp, d])
@@ -236,6 +236,9 @@ def main():
     u.touch(0, 0, pts, 1); u.touch(5, 1, pts, 2); u.key(87, 1); u.key(87, 0); talk(u, p)
     check("touches, kept inside the area", p.touches == [(0, 0, [(10, 20, 0)]), (5, 1, [(10, 20, 0), (627, 0, 1)])], p.touches)
     check("keys", p.keys == [(87, 1), (87, 0)], p.keys)
+    check("the voice button held: a long press of the search key", (u.voice(), talk(u, p), p.holds, len(p.keys)) == (1, None, [(84, 1)], 2), (p.holds, p.keys))
+    p.message(0, 17, pb((1, 1))); talk(u, p); check("not while the phone listens already", (u.voice(), talk(u, p), len(p.holds)) == (-1, None, 1), p.holds)
+    p.message(0, 17, pb((1, 2))); talk(u, p); check("but again after that", (u.voice(), talk(u, p), len(p.holds)) == (1, None, 2), p.holds)
     u.driving(0); u.night(1); talk(u, p)
     check("a car that stands, and night", [m for c, _, i, m in p.got if (c, i) == (3, 0x8003)][-2:] == [[(13, pb((1, 0)))], [(10, pb((1, 1)))]])
     p.message(0, 18, pb((1, 1))); talk(u, p)

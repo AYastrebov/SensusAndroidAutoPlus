@@ -29,6 +29,10 @@ While the app is open, the car's own Android Auto is kept off the phone. To use 
 
 If the phone takes the connection but does not answer, stop its head unit server in the same menu and start it again.
 
+## The voice button
+Hold the voice button on the steering wheel for about a second, and the phone's assistant listens, as with the car's own Android Auto. A short press is
+still the car's own voice control.
+
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one that aasdk, OpenAuto and the
 other open head units use (`assets/default-cert.pem` and `.key`, from [aasdk](https://github.com/opencardev/aasdk) — a widely shared certificate, "not a
@@ -50,4 +54,4 @@ streets or addresses are in them.
 `python build.py car <XX>` makes `build/car/*.vbf`. `python tests/run.py` runs every test (needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
 
 `core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c` and `screen.c` the picture, `sound.c` and `mic.c`
-the sound, `car.c` driving and night, `shell.cpp` the window.
+the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window.

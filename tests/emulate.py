@@ -321,6 +321,11 @@ def on_call(_uc, at, _size, _):
         a, b = real(wstr(arg(0))), real(wstr(arg(1)))
         if os.path.exists(a) and not os.path.exists(b): os.rename(a, b); r = 1
     elif n == "GetLocalTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 0, 25, 12, 30, 15, 0))
+    elif n == "CreateFileMappingW":                      # only what the unit has made may be opened; nothing new may stay
+        assert arg(0) == 0xFFFFFFFF and arg(2) == 4
+        r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
+    elif n == "MapViewOfFile": assert arg(1) == 4, "only for reading"; r = maps[arg(0)]
+    elif n == "UnmapViewOfFile": assert arg(0) in shared.values(); r = 1
     elif n == "GetLastError": r = last_error
     elif n == "SetLastError": last_error = arg(0)
     elif n == "GlobalMemoryStatus": w32(arg(0), 32, 40, 512 << 20, 300 << 20, 0, 0, 1 << 30, 900 << 20)
@@ -752,6 +757,17 @@ def tell_car(slot, *a, who=None):
 SHARED = os.path.join(UNIT, "HDD3", "homebrew", "logs", "AAProdigy")
 
 
+shared, maps = {}, {}
+
+
+def hmi_call(who, *words):
+    """HMIManager calls a function of a program: written word by word over the call before; the memory keeps it"""
+    a = shared["UI_FUNCDB_QUEUE_FUNCTION_%02d" % who]
+    w32(a + 4, 0, 0)
+    for i, v in enumerate(words): w32(a + 16 + 4 * i, v); w32(a + 4, 4 * i + 4); yield
+    w32(a + 4, 0, 0)
+
+
 def the_log():
     d = os.path.join(DATA, "logs")
     return "".join(open(os.path.join(d, f), encoding="latin-1", newline="").read() for f in sorted(os.listdir(d)) if f.endswith(".log"))
@@ -1080,6 +1096,40 @@ def story_11():
     p = Usb.phone
     check("then it is ours at the first try", session(p) and Usb.accessory_resets == 1 and not Usb.stolen, (p.stage, Usb.stolen, the_log()[-2500:]))
     emit("command(int,int)", 1, 0); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); check("a new start works too", ok and session(Usb.phone))
+
+
+def story_12():
+    """the voice button on the steering wheel: HMIManager tells the car's own app, and this one reads along"""
+    AA, VOICE = 0x210000, 3
+    def program(i, name):
+        wput(info + 0x88 + 128 * i, name); shared["UI_FUNCDB_QUEUE_FUNCTION_%02d" % i] = q = alloc(0x2010); w32(q, 0x2000); w32(info + 0x80, i + 1)
+    def tell(*words, slow=0, who=7):
+        for _ in hmi_call(who, *words):
+            if slow: advance(slow)
+    def key(kind, **k): tell(AA | 2, VOICE, kind, **k)
+    def hold(**k):
+        key(0, **k); advance(800); key(1, **k); advance(4); tell(AA | 4, **k); advance(400); key(2, **k); advance(100)
+    start(); place(4); advance(2500)
+    check("it waits for the car's own app", "cannot be heard yet: no list of programs" in the_log(), the_log()[-600:])
+    info = shared["UI_FUNCDB_SHAREDINFO_MEMORY"] = alloc(0x43C4)
+    for i, n in enumerate(("HMIMAIN", "TEL", "ANDROIDAUTOX", "DIPO", "ANDROID", "RADIO", "PLAYER", "ANDROIDAUTO", "BT")): program(i, n)
+    advance(2500); check("and finds it by its name", "can be heard, program 7 of 9" in the_log(), the_log()[-600:])
+    hold(); check("held without a phone: nothing happens", "[wheel] no phone is connected" in the_log(), the_log()[-600:])
+    p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
+    hold(); check("held: the phone gets one long press of the search key", (p.holds, p.keys) == ([(84, 1)], []), (p.holds, p.keys, the_log()[-600:]))
+    p.message(0, 17, pb((1, 1))); advance(100); hold(); check("not again while it listens", len(p.holds) == 1, p.holds)
+    p.message(0, 17, pb((1, 2))); advance(100)
+    for _ in range(3): key(0); advance(300); key(2); tell(AA | 4); advance(500)
+    check("a short press is left to the car", (len(p.holds), p.keys) == (1, []), p.holds)
+    for slow in (1, 3): advance(2200); key(1); tell(AA | 4); advance(200); key(0, slow=slow); advance(300); key(2, slow=slow); advance(300)
+    check("what is left of an old call is not taken for a hold", len(p.holds) == 1, p.holds)
+    hold(slow=1); check("a call seen while it is being written is still understood", len(p.holds) == 2, p.holds)
+    for k in (0, 1, 2): tell(AA | 2, 0, k); advance(700)
+    tell(AA | 1, 3, 1); advance(100)
+    check("other keys and other calls mean nothing", len(p.holds) == 2, p.holds)
+    program(9, "ANDROIDAUTO"); advance(2500); hold(); n = len(p.holds); hold(who=9)
+    check("the car's own app started again: it is found again", (n, len(p.holds)) == (2, 3), (n, p.holds, the_log()[-600:]))
+    p.message(7, 0x8005, pb((1, 1), (2, 0), (3, 0), (4, 2))); advance(1500); check("and the microphone reaches the phone", len(p.mic) > 16000, len(p.mic))
 
 
 started = time.time()

@@ -87,6 +87,7 @@ void session_mic(const short *pcm, int samples);
 void session_driving(int restricted);
 void session_night(int night);
 void session_key(int code);                            /* down and up */
+int session_voice(void);                               /* see aa_voice */
 void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
 void session_show(void);
 void session_video_again(void);
@@ -132,6 +133,9 @@ void car_start(void);
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
 void *qvi(const char *name);                           /* a function of QtVictoriaIF.dll */
+
+/* ---- wheel.c: the voice button on the steering wheel ---- */
+void wheel_start(void);
 #ifdef __cplusplus
 }
 #endif

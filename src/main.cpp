@@ -67,6 +67,7 @@ extern "C" int ihu_main(void)
   car_start();
   sound_start();
   mic_start();
+  wheel_start();
   usb_start();
   LOG("[view] entering the event loop");
   int rc = QGuiApplication::exec();

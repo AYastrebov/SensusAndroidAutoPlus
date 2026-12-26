@@ -69,7 +69,7 @@ class Phone:
         self.silent = False                                # answers nothing, as a phone whose user has not said yes
         self.largest_frame = 0
         self.slow = False                                  # does not say that it has got the microphone's sound
-        self.mic, self.acks, self.touches, self.keys = b"", {}, [], []
+        self.mic, self.acks, self.touches, self.keys, self.holds = b"", {}, [], [], []
 
     # ---- sending ----
     def frame(self, ch, flags, data, total=None):
@@ -155,7 +155,7 @@ class Phone:
                 if t:
                     t = unpb(t)
                     self.touches.append((one(t, 3), one(t, 2), [tuple(one(unpb(p), i, 0) for i in (1, 2, 3)) for f, p in t if f == 1]))
-                if k: k = unpb(one(unpb(k), 1)); self.keys.append((one(k, 1), one(k, 2)))
+                if k: k = unpb(one(unpb(k), 1)); (self.holds if one(k, 4) else self.keys).append((one(k, 1), one(k, 2)))
 
     def on_services(self, m):
         self.head = [(f, v) for f, v in m if f != 1]

@@ -43,7 +43,7 @@ struct aa {
   aa_config conf;
   identity id;
   tls tls;
-  int stage, tls_on, plain_done, greeted_again;
+  int stage, tls_on, plain_done, greeted_again, talking;
   /* coming in */
   u8 frame[8 + 65536];
   u32 have;
@@ -342,7 +342,7 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     s->plain_done = 1;                                 /* aa_tick ends it once the answer has left */
     return;
   case M_BYE_ANSWER: set_stage(s, AA_ENDED, "goodbye said"); return;
-  case M_VOICE: say(s, AA_INFO, "[aa] voice session %s", pb_get(p, n, 1, 0) == 1 ? "starts" : "ends"); return;
+  case M_VOICE: s->talking = pb_get(p, n, 1, 0) == 1; say(s, AA_INFO, "[aa] voice session %s", s->talking ? "starts" : "ends"); return;
   case M_AUDIO_ASK: {
     static const char *const what[] = { "?", "all", "for a moment", "for a moment, others softer", "released" };
     int type = (int)pb_get(p, n, 1, 0);
@@ -697,7 +697,7 @@ void aa_start(aa *s, const aa_config *c)
 {
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
-  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->ping_open = 0; s->first = s->last = 0;
+  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->ping_open = 0; s->first = s->last = 0;
   s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
@@ -776,19 +776,24 @@ void aa_touch(aa *s, int action, int index, const aa_point *p, int n)
   if (action != AA_MOVE && s->n.touches++ < 40) say(s, AA_DETAIL, "[aa] > touch %s %d of %d at %d,%d", action == AA_DOWN || action == AA_DOWN_MORE ? "down" : "up", index, n, p[index < n ? index : 0].x, p[index < n ? index : 0].y);
 }
 
-void aa_key(aa *s, int code, int down)
+static int key(aa *s, int code, int down, int held)
 {
   u8 b[64], t[32], one[24]; pbw w, v, q;
-  if (!live(s) || !s->ch[CH_INPUT].open) return;
+  if (!live(s) || !s->ch[CH_INPUT].open) return 0;
   pb_init(&q, one, sizeof one);
-  pb_int(&q, 1, code); pb_int(&q, 2, down); pb_int(&q, 3, 0); pb_int(&q, 4, 0);
+  pb_int(&q, 1, code); pb_int(&q, 2, down); pb_int(&q, 3, 0); pb_int(&q, 4, held);
   pb_init(&v, t, sizeof t); pb_sub(&v, 1, &q);
   pb_init(&w, b, sizeof b);
   pb_u64(&w, 1, (u64)s->host.ms(s->host.ctx) * 1000);
   pb_sub(&w, 4, &v);
   send_pb(s, CH_INPUT, I_REPORT, &w);
-  say(s, AA_DETAIL, "[aa] > key %d %s", code, down ? "down" : "up");
+  say(s, AA_DETAIL, "[aa] > key %d %s", code, held ? "held" : down ? "down" : "up");
+  return 1;
 }
+void aa_key(aa *s, int code, int down) { key(s, code, down, 0); }
+
+/* The unit's own Android Auto sends just this one message: the search key, down, as a long press. No "up" follows. */
+int aa_voice(aa *s) { return !live(s) ? 0 : s->talking ? -1 : key(s, AA_KEY_SEARCH, 1, 1); }
 
 void aa_audio_focus(aa *s, int state, int by_itself)
 {
