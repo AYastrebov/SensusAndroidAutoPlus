@@ -1491,8 +1491,9 @@ def story_16():
 
     def begin():
         state.update(i=0); p.message(11, 0x8001, pb((1, 0), (2, 0))); p.message(11, 1, head); state["sent"] += 1
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 0\r\n")
     start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone", session(p), p.stage); advance(1000)
-    check("off, as delivered: no word of it to the phone, and nothing started", props["map"] == 0 and 11 not in p.services and "map:" not in the_log() and "map_dpi" not in the_log())
+    check("switched off, and it stays so: no word of it to the phone, and nothing started", props["map"] == 0 and 11 not in p.services and "map:" not in the_log() and "map_dpi" not in the_log())
     emit("command(int,int)", 12, 1); advance(300); check("the switch is kept", props["map"] == 1 and "driver_display_map = 1" in open(os.path.join(DATA, "settings.txt")).read())
     unplug(); advance(2500); p = new_phone(); plug(p); check("with the next connection it is offered", session(p) and 11 in p.services and focus() == [[(1, 1)]], focus())
     song("One", "Band", "Album"); advance(1200); check("until it comes: the song", last() == (["Android Auto+", "Band", "Album", "One"], ""), last())
@@ -1738,6 +1739,25 @@ MAP_SET = b"\0\0\0\1\x67map\0\0\0\1\x68map"
 def map_part(p, i, whole=False, n=2000): d = b"\0\0\0\1" + (b"\x65" if whole else b"\x41") + bytes([i & 255]) * n; p.data(11, i * 33333, d); return d
 def map_foci(p): return [m[0][1] for c, _, k, m in p.got if (c, k) == (11, 0x8008)]
 def want_map(v=3): d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d, exist_ok=True); open(os.path.join(d, "settings.txt"), "w", newline="").write("driver_display_map = %d\r\n" % v)
+
+
+def display_driver(name): d = os.path.join(UNIT, "Windows"); os.makedirs(d, exist_ok=True); open(os.path.join(d, name), "w").close()
+
+
+def story_32():
+    """a new 3.2, or a 3.1 even if it had no OpenMAX: the maps on the driver display are on, and the phone is offered them"""
+    display_driver("DDI_RGX.dll"); start(); place(4); advance(2500)
+    check("on, and it does not count as a 3.0", (props["map"], props["display"], props["oldUnit"]) == (3, 2, 0), (props["map"], props["display"], props["oldUnit"]))
+    p = new_phone(); plug(p); check("a phone is offered them", session(p) and 11 in p.services, p.stage)
+    emit("command(int,int)", 12, 0); advance(300); check("switched off: kept", props["map"] == 0 and "driver_display_map = 0" in open(os.path.join(DATA, "settings.txt")).read())
+
+
+def story_116():
+    """a new 3.0: they are off until asked for, by its display driver"""
+    display_driver("DDI_SGX.dll"); make_30(); start(); place(4); advance(1000)
+    check("off, and the page knows to warn", (props["map"], props["display"], props["oldUnit"]) == (0, 2, 1), (props["map"], props["display"], props["oldUnit"]))
+    p = new_phone(); plug(p); check("a phone hears nothing of them", session(p) and 11 not in p.services, p.stage)
+    emit("command(int,int)", 12, 3); advance(300); check("asked for: kept", props["map"] == 3 and "driver_display_map = 3" in open(os.path.join(DATA, "settings.txt")).read())
 
 
 def story_105():
