@@ -1,9 +1,20 @@
 # Android Auto+
 
+> [!NOTE]
+> Yes, this is almost entirely written by an LLM. Do with that what you will.
+
 Android Auto on the full screen of Volvo Sensus head units with software 3.2, by cable or Wi-Fi, with picture, touch, music and spoken directions.
 It is an app of its own and changes nothing in the car's system.
 
-Unofficial: not affiliated with Google or Volvo. "Android Auto" is a trademark of Google.
+> [!CAUTION]
+> **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
+>
+> **It is for the IHU 3.2 only.** [Why not the 3.0 and 3.1](docs/DETAILS.md#only-for-the-ihu-32)
+>
+> Apps have full access to the head unit. Only install apps from people you trust.
+
+> [!IMPORTANT]
+> **This project is not affiliated with Volvo or Google in any way**, and **no Volvo VBF files or firmware are included or will be provided.** "Android Auto" is a trademark of Google.
 
 ## How to connect
 

@@ -1,5 +1,11 @@
 # Android Auto+ in detail
 
+## Only for the IHU 3.2
+The app's program is built for the processors of both the 3.0 and the 3.2, but it could not show a picture on a 3.0. It decodes the phone's video with
+`libomxr_core.dll`, which only the 3.2 has. The 3.0 decodes on a separate processor, through other drivers, and this app has no code for that.
+
+Which hardware a 3.1 has is not known, so it is left out as well.
+
 ## Wi-Fi: once, on the phone
 Open Android Auto's settings, tap *Version* ten times and accept the developer mode. After that the menu at the top right has *Start head unit server*.
 
