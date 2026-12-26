@@ -45,7 +45,7 @@ typedef struct {
   int full_w, full_h;                                  /* the full-screen place, as last seen */
   int wireless;                                        /* 1: look for the phone on Wi-Fi as well */
   int display;                                         /* the driver display. 0: left alone, 1: the song, 2: the next turn in its place while the phone guides */
-  int map, map_dpi;                                    /* 1: a small map there, drawn by the phone; how large things are on it */
+  int map, map_dpi;                                    /* a small map there, drawn by the phone, 1: when no route runs, 2: always; how large things are on it */
   int protocol;                                        /* version 1.x is asked for */
   char bluetooth[20], phone_address[20];
   int portrait;                                        /* 1: an upright picture is asked for, 720x1280, of which more fits this screen. Not tried in a car */

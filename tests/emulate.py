@@ -797,9 +797,14 @@ SHARED = os.path.join(UNIT, "HDD3", "homebrew", "logs", "AAProdigy")
 shared, maps = {}, {}
 
 
+def unit_memory(name, n):
+    """as NProcSharedMemory makes it: its size first, then what a program gets to see. Returns the address of that"""
+    a = shared[name] = alloc(n + 4); w32(a, n); return a + 4
+
+
 def hmi_call(who, *words):
     """HMIManager calls a function of a program: written word by word over the call before; the memory keeps it"""
-    a = shared["UI_FUNCDB_QUEUE_FUNCTION_%02d" % who]
+    a = shared["UI_FUNCDB_QUEUE_FUNCTION_%02d" % who] + 4
     w32(a + 4, 0, 0)
     for i, v in enumerate(words): w32(a + 16 + 4 * i, v); w32(a + 4, 4 * i + 4); yield
     w32(a + 4, 0, 0)
@@ -1140,7 +1145,7 @@ def story_12():
     """the voice button on the steering wheel: HMIManager tells the car's own app, and this one reads along"""
     AA, VOICE = 0x210000, 3
     def program(i, name):
-        wput(info + 0x88 + 128 * i, name); shared["UI_FUNCDB_QUEUE_FUNCTION_%02d" % i] = q = alloc(0x2010); w32(q, 0x2000); w32(info + 0x80, i + 1)
+        wput(info + 0x88 + 128 * i, name); q = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_%02d" % i, 0x2010); w32(q, 0x2000); w32(info + 0x80, i + 1)
     def tell(*words, slow=0, who=7):
         for _ in hmi_call(who, *words):
             if slow: advance(slow)
@@ -1149,7 +1154,8 @@ def story_12():
         key(0, **k); advance(800); key(1, **k); advance(4); tell(AA | 4, **k); advance(400); key(2, **k); advance(100)
     start(); place(4); advance(2500)
     check("it waits for the car's own app", "cannot be heard yet: no list of programs" in the_log(), the_log()[-600:])
-    info = shared["UI_FUNCDB_SHAREDINFO_MEMORY"] = alloc(0x43C4)
+    info = unit_memory("UI_FUNCDB_SHAREDINFO_MEMORY", 0x43C4); program(0, "HMIMAIN"); advance(2500)
+    check("without it the log names those that are there", "a list of 17348 bytes with 1 programs: HMIMAIN" in the_log(), the_log()[-600:])
     for i, n in enumerate(("HMIMAIN", "TEL", "ANDROIDAUTOX", "DIPO", "ANDROID", "RADIO", "PLAYER", "ANDROIDAUTO", "BT")): program(i, n)
     advance(2500); check("and finds it by its name", "can be heard, program 7 of 9" in the_log(), the_log()[-600:])
     hold(); check("held without a phone: nothing happens", "[wheel] no phone is connected" in the_log(), the_log()[-600:])
@@ -1332,12 +1338,16 @@ def story_16():
     check("it moves: %d stills in 14 s, 2.5 s apart" % len(at), 4 <= len(at) <= 6 and min(b - a for a, b in zip(at, at[1:])) >= 2400 and len(seen) >= 3 and colours(image()), (at, seen))
     check("the phone is held to 2.5 a second (%d)" % (state["sent"] - k), 20 <= state["sent"] - k <= 36, state["sent"] - k)
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); draw(1500)
-    check("a route runs: the map stays, with the turn in words", last()[0][0] == "Left, 350 m" and last()[1].endswith(".img") and colours(image()), last())
+    check("a route runs: the turn", last()[0][0] == "Left, 350 m" and last()[1].endswith("turn2.png"), last())
+    emit("command(int,int)", 12, 2); draw(4000)
+    check("chosen for always: the map stays, with the turn in words", last()[0][0] == "Left, 350 m" and last()[1].endswith(".img") and colours(image()), last())
     n, seen = len(Dim.shown), set()
     for _ in range(14): draw(1000); seen.add(tuple(block(image())[:1]))
     at = [t for t, *_ in Dim.shown[n:]]
     check("and it moves on during the route: %d stills in 14 s" % len(at), 4 <= len(at) <= 6 and len(seen) >= 3 and all(s[1][0] == "Left, 350 m" for s in Dim.shown[n:]), (at, seen))
     check("without a line in the log for each still", the_log().count("the next turn, sign") <= 2, the_log().count("the next turn, sign"))
+    emit("command(int,int)", 11, 1); draw(1500); emit("command(int,int)", 11, 2); draw(1500); n = len(Dim.shown); draw(6000)
+    check("other choices do not disturb the map", len(Dim.shown) > n and last()[0][0] == "Left, 350 m" and all(s[2].endswith(".img") for s in Dim.shown[n:]), Dim.shown[-1][1:3])
     p.message(11, 0x8002); state["sent"] = p.acks[11]; advance(5000); check("the phone stops its map: the sign", last()[0][0] == "Left, 350 m" and last()[1].endswith("turn2.png"), last())
     begin(); draw(4000); check("and the map again, when it is back", last()[0][0] == "Left, 350 m" and last()[1].endswith(".img"), last())
     p.message(9, 0x8003, pb((1, 2))); draw(1500); check("it ends: the map", last()[1].endswith(".img") and colours(image()), last())

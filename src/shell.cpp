@@ -161,7 +161,7 @@ public:
   void onCommand(void **a)
   {
     if (!a || !a[1] || !a[2]) return;
-    int what = *(int *)a[1], v = *(int *)a[2];
+    int what = *(int *)a[1], v = *(int *)a[2], mapped = g_set.map && g_set.display;
     LOG("[view] button %d, %d", what, v);
     switch (what) {
     case 1: usb_retry(); return;
@@ -173,12 +173,13 @@ public:
     case 7: g_set.mic = v; break;
     case 8: g_set.wireless = v; break;
     case 9: video_dare(); return;
-    case 11: g_set.display = v; session_map(g_set.map && v); break;
-    case 12: g_set.map = v; session_map(v && g_set.display); break;
+    case 11: g_set.display = v; break;
+    case 12: g_set.map = v; break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
     default: return;
     }
+    if (mapped != (g_set.map && g_set.display)) session_map(!mapped);      /* only then: a stream that goes on must not lose its beginning */
     settings_save();
     showSettings();
   }

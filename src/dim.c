@@ -1,5 +1,5 @@
 /* dim.c - the driver display: what plays, with its cover, and while the phone guides the next turn in its place. Only if the user has switched it on,
- * the phone's small map (src/map.c) is there instead of the cover and of the turn's sign, as a still now and then; the turn stays in words.
+ * the phone's small map (src/map.c) is there instead of the cover, as a still now and then; if they want it always, instead of the turn's sign too: the turn stays in words.
  * QVICIFBuiltInDIM of QtVictoriaIF.dll takes four lines and the path of a picture; the car shows them while this app has the sound.
  * On an 8-inch driver display the car always leaves the picture out (SoundArea.csc, DimSize 1), so the turn is in the first line in words too.
  * Its DIMManager.exe reads the picture itself (PNG, JPEG or BMP, 8 to 153599 bytes) and scales it. An IHU 3.0 takes the lines only. */
@@ -136,7 +136,7 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
     fmt(v->line[2], sizeof v->line[2], "%s", u->artist);
     fmt(v->line[3], sizeof v->line[3], "%s", u->title);
     wsprintfW(w, L"%sturn%d.png", g_app, u->sign > 0 && u->sign < AA_SIGNS ? u->sign : AA_SIGN_STRAIGHT);
-    if (map) memcpy(v->picture, map_file, sizeof map_file); else narrow(v->picture, sizeof v->picture, w);      /* the words tell the turn, the picture is the map's */
+    if (map && g_set.map == 2) memcpy(v->picture, map_file, sizeof map_file); else narrow(v->picture, sizeof v->picture, w);      /* the words tell the turn, the picture is the map's */
     return 1;
   }
   if (!map && !u->title[0] && !u->artist[0]) return 0;
@@ -184,7 +184,7 @@ static DWORD dim_thread(void *unused)
     session_ui(&u);
     if (map_shown()) map_seen = GetTickCount();
     if (!g_set.map || u.stage != AA_RUNNING || (map_file[0] && GetTickCount() - map_seen > 3000)) { map_file[0] = 0; map_at = 0; }      /* a stream that begins anew has none for a moment */
-    else if (map_shown() && (!map_at || GetTickCount() - map_at >= (sound_ours ? MAP_EVERY : 4 * MAP_EVERY))) { map_at = GetTickCount() | 1; take_map(); }
+    else if (map_shown() && (g_set.map == 2 || !(g_set.display == 2 && u.guiding)) && (!map_at || GetTickCount() - map_at >= (sound_ours ? MAP_EVERY : 4 * MAP_EVERY))) { map_at = GetTickCount() | 1; take_map(); }
     kind = wanted(&now, &u);
     int o = sound_ours;
     if (o != ours) { ours = o; if (o) again = 1; LOG("[dim] the sound is %s: the car shows %s", o ? "ours" : "another's", o ? "what we give" : "that one"); }

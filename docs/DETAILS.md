@@ -38,7 +38,7 @@ it changes at once.
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
 sound, so with the radio on it probably shows the radio. An **8-inch driver display** shows the text only: there the car leaves out the picture of every app. An IHU 3.0 takes the lines but no picture. In the log, lines with `[dim]` say what was given, whether the car took it, and whose sound it was.
 
-**The map** (*Settings, Map on it*, off by default): a small map from the phone takes the place of the cover, and of the turn's sign while the phone guides, as a still every 2.5 seconds; the turn stays there in words. It is no moving map:
+**The map** (*Settings, Map on it*, off by default): a small map from the phone takes the place of the cover, as a still every 2.5 seconds. *No route*: only while the phone does not guide, then the turn's sign is there as before. *Always*: also during a route, instead of the sign; the turn stays there in words. It is no moving map:
 the car shrinks every picture there to 100 x 100 points and takes them one by one. Android Auto has a second, small screen for driver displays, and the app offers the phone that
 screen with the next connection after it is switched on. Its pictures are decoded on the processor (h264bsd), so the big picture's decoder is not touched; the phone is held to 2.5 a second,
 or fewer on a slow unit. Off, the phone is not told of it and nothing of it runs. If the phone draws nothing there, the cover or the sign stays. `map_dpi` in the settings file (120 to 480, usually 240)
