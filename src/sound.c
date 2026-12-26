@@ -98,6 +98,7 @@ static int find_owner(void)
   return heard;
 }
 
+int sound_mic_ours(void) { return mic_ours; }
 int sound_mic(int on)
 {
   if (!resources || !ask_mic) return !resources;       /* nobody to ask: just try */

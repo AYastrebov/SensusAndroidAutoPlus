@@ -1349,6 +1349,21 @@ def story_16():
     check("the log has its times, and nothing seen on it", "[map] picture 1 took" in the_log() and "Main Street" not in the_log())
 
 
+def story_17():
+    """what is switched off, taken away or broken off in the middle"""
+    start(); place(4); advance(2500)
+    emit("command(int,int)", 7, 0); advance(200)
+    p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
+    # the microphone switched off: a phone hangs up on a unit that has none
+    check("switched off, the microphone is offered all the same", 7 in p.services, sorted(p.services))
+    ask = lambda on: p.message(7, 0x8005, pb((1, on), (4, 2)))
+    ask(1); advance(2500); check("but not opened: the phone gets silence, as fast as sound (%d ms)" % (len(p.mic) // 32), not Car.mic_open and not [x for x in Car.log if x[0] == "mic"] and not any(p.mic) and 1000 <= len(p.mic) // 32 <= 2600, len(p.mic) // 32)
+    ask(0); advance(300); n = len(p.mic); advance(500); check("until it has heard enough", len(p.mic) == n)
+    emit("command(int,int)", 7, 1); advance(200); ask(1); advance(1500); check("switched on, it is heard", Car.mic_open and any(p.mic[n:]))
+    tell_car(12, 0); advance(300); n = len(p.mic); advance(1000); check("the car takes it: closed at once, silence for the phone", not Car.mic_open and len(p.mic) > n and not any(p.mic[n:]), (Car.mic_open, len(p.mic) - n))
+    ask(0); advance(300); ask(1); advance(1500); check("asked anew it is there again", Car.mic_open); ask(0); advance(300); check("and closed", not Car.mic_open)
+
+
 started = time.time()
 try:
     globals()["story_" + STORY]()

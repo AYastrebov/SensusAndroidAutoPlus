@@ -183,7 +183,7 @@ void session_open(int wireless)
   c.dpi = 160 * used_w * g_set.size / (g_set.full_w * 100);
   c.touch_w = used_w; c.touch_h = used_h;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
-  c.right_hand_drive = g_set.right_hand_drive; c.mic = g_set.mic; c.hide_clock = g_set.hide_clock;
+  c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
