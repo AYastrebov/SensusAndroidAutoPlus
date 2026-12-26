@@ -2,6 +2,7 @@
  * uses it, and the pictures it makes, of which only the part inside the phone's margins is kept.
  *
  *   core -> queue -> [decoder thread] -> OMX -> [picture thread]: copy -> one of three pictures -> the drawing thread
+ * An IHU 3.0 has no such library: there the pictures come from vdp.c, on the decoder thread, and end in the same place.
  *
  * The parameter numbers and structures were read out of the unit's DLLs. Structures are arrays of 32-bit words here. */
 #include "unit.h"
@@ -68,6 +69,7 @@ static struct {
   HANDLE dll; int (*init)(void), (*deinit)(void), (*get)(omx **, const char *, void *, void *), (*release)(omx *), (*log_mode)(u32);
 } lib;
 static omx *dec;
+static int other;                                      /* the 3.0's decoder is the one that is open */
 static volatile u32 at_state;
 static volatile int broken;                            /* errors since the last picture */
 #define PORT_WORDS 24
@@ -113,6 +115,7 @@ static void show_port(const char *when, const u32 *p)
 
 static int shut(void)
 {
+  if (other) { other = 0; LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10); vdp_close(); return 0; }
   if (!dec) return 0;
   LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10);
   if (at_state == STATE_RUN && !go_to(STATE_IDLE, "idle")) reached(STATE_IDLE, "idle");
@@ -132,11 +135,18 @@ static int shut(void)
 
 #define TRY(what, call) do { int e_ = (call); LOGD("[video] " what ": %x", e_); if (e_) { LOGE("[video] " what " failed: %x", e_); return 0; } } while (0)
 
+/* 1: it runs, 0: it does not, -1: the car itself has it */
 static int open_decoder(int w, int h)
 {
   u32 init[4] = { 16, 0 }, unit[4] = { 16, 0 };
   if (!lib.dll) {
-    if (!(lib.dll = dll_load("libomxr_core.dll"))) return 0;
+    if (!(lib.dll = dll_load("libomxr_core.dll"))) {
+      LOG("[video] so this may be an IHU 3.0: its own decoder is tried");
+      broken = 0; fed = fed_bytes = ready_told = 0;
+      int r = vdp_open(w, h, 30);
+      other = r > 0;
+      return r;
+    }
     lib.init = dll_function(lib.dll, "OMX_Init"); lib.deinit = dll_function(lib.dll, "OMX_Deinit");
     lib.get = dll_function(lib.dll, "OMX_GetHandle"); lib.release = dll_function(lib.dll, "OMX_FreeHandle"); lib.log_mode = dll_function(lib.dll, "OMXR_SetLogMode");
     if (!lib.init || !lib.get || !lib.release) { lib.dll = 0; return 0; }
@@ -190,6 +200,7 @@ static int open_decoder(int w, int h)
   return 1;
 }
 
+static int give_other(const u8 *a, u32 an, const u8 *b, u32 bn);
 static omx_buffer *free_input(void)
 {
   for (u32 t = GetTickCount(); GetTickCount() - t < 1000; ) {
@@ -207,6 +218,7 @@ static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
 {
   u32 at = 0, all = an + bn;
   u64 us = (u64)ts * 1000u;
+  if (other) { if (!give_other(a, an, b, bn)) return 0; fed++; fed_bytes += all; return 1; }
   while (at < all) {
     omx_buffer *q = free_input();
     if (!q) return 0;
@@ -264,17 +276,22 @@ void video_check(void)
 }
 void video_dare(void) { LOG("[video] the user wants the decoder all the same"); hold = 0; }
 
+static u32 gave_at, given;                                      /* pictures that the 3.0's decoder has given since it was opened */
+static int collect_other(int patient);
+
 /* ---- the thread that feeds the decoder ---- */
 static DWORD decoder(void *unused)
 {
   static u8 config[1024];
   u32 config_n = 0, config_all = 0;
-  int seen = 0, open = 0, bad = 0;                     /* open: 1 it runs, -1 it does not work, -2 it is left alone */
+  int seen = 0, open = 0, bad = 0;                     /* open: 1 it runs, -1 it does not work, -2 it is left alone, -3 the car has it */
   u32 opened = 0, pictures = 0;
   (void)unused;
   touch_stack(16);
   for (;;) {
-    WaitForSingleObject(work, 250);
+    int late = other && fed > given && GetTickCount() - gave_at < 500;     /* the phone sends nothing while nothing moves: the last picture must not stay inside */
+    WaitForSingleObject(work, late ? 10 : 250);
+    if (late && seen == asked) collect_other(0);
     if (seen != asked) {
       seen = asked;
       shut();
@@ -286,6 +303,7 @@ static DWORD decoder(void *unused)
       ui_video_bad(0);
     }
     if (open == -2 && !hold) { open = 0; config_n = config_all; ui_video_bad(0); session_video_again(); }
+    if (open == -3 && GetTickCount() - opened > 3000) { open = 0; config_n = config_all; session_video_again(); }
     if (open > 0 && marked && video_pictures - pictures >= 30 && GetTickCount() - opened > 5000) mark(0);
     if (open > 0 && fed >= 10 && video_pictures == pictures && GetTickCount() - opened > 6000) {
       LOGE("[video] %u pictures went in and none has come out", fed);
@@ -302,8 +320,11 @@ static DWORD decoder(void *unused)
         else {
           marked = 0; mark(1);
           opened = GetTickCount(); pictures = video_pictures;
-          open = open_decoder(now.w, now.h) ? 1 : -1;
-          if (open < 0) { LOGE("[video] there will be no picture in this session"); ui_video_bad(1); shut(); mark(0); session_smaller(); }
+          int r = open_decoder(now.w, now.h);
+          open = r > 0 ? 1 : r < 0 ? -3 : -1;
+          if (open == -3) { ui_video_bad(1); mark(0); }
+          if (open > 0) ui_video_bad(0);
+          if (open == -1) { LOGE("[video] there will be no picture in this session"); ui_video_bad(1); shut(); mark(0); session_smaller(); }
         }
       }
       log_sample(slot[i].p, slot[i].n);
@@ -328,14 +349,11 @@ static DWORD decoder(void *unused)
 }
 
 /* ---- the thread that takes the pictures ---- */
-static void keep(const omx_buffer *b)
+static void keep_from(const u8 *y, const u8 *uv, u32 row, void *(*copy)(void *, const void *, size_t))
 {
-  const u32 *p = port[1];
-  u32 row = p[14], rows = p[15] ? p[15] : p[13], w = (u32)now.cw, h = (u32)now.ch, t = GetTickCount(), need;
+  u32 w = (u32)now.cw, h = (u32)now.ch, t = GetTickCount(), need;
   static u32 slow, most, sum, count;
   int to;
-  if (!row) row = (u32)((now.w + 31) & ~31);
-  if (b->room && row * rows + row * h / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, row, rows); return; }
   need = w * h * 3 / 2;
   if (picture_room < need) {
     lock_in(&lk);
@@ -348,10 +366,10 @@ static void keep(const omx_buffer *b)
   lock_in(&lk);
   for (to = 0; to == newest || to == showing; to++) ;
   lock_out(&lk);
-  const u8 *y = b->data + b->offset + row * (u32)now.y + (u32)now.x, *uv = b->data + b->offset + row * rows + row * (u32)(now.y / 2) + (u32)now.x;
+  y += row * (u32)now.y + (u32)now.x; uv += row * (u32)(now.y / 2) + (u32)now.x;
   u8 *o = picture[to];
-  for (u32 i = 0; i < h; i++, y += row, o += w) copy_fast(o, y, w);
-  for (u32 i = 0; i < h / 2; i++, uv += row, o += w) copy_fast(o, uv, w);
+  for (u32 i = 0; i < h; i++, y += row, o += w) copy(o, y, w);
+  for (u32 i = 0; i < h / 2; i++, uv += row, o += w) copy(o, uv, w);
   lock_in(&lk);
   pic_w = (int)w; pic_h = (int)h; newest = to; is_fresh = 1;
   lock_out(&lk);
@@ -361,6 +379,36 @@ static void keep(const omx_buffer *b)
   sum += t;
   if (t > 15) slow++;
   if (++count == 300) { LOGD("[video] taking a picture over: %u ms on average, %u at most, %u of 300 over 15 ms", sum / 300, most, slow); count = sum = most = slow = 0; }
+}
+
+static void keep(const omx_buffer *b)
+{
+  const u32 *p = port[1];
+  u32 row = p[14], rows = p[15] ? p[15] : p[13];
+  if (!row) row = (u32)((now.w + 31) & ~31);
+  if (b->room && row * rows + row * (u32)now.ch / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, row, rows); return; }
+  keep_from(b->data + b->offset, b->data + b->offset + row * rows, row, copy_fast);
+}
+
+/* the 3.0: takes what is ready. Patient: right after a picture was given, a moment is allowed for it to come out. */
+static int collect_other(int patient)
+{
+  const u8 *y, *uv;
+  u32 row;
+  for (int i = 0; ; ) {
+    int r = vdp_next(&y, &uv, &row);
+    if (r < 0) { broken += 21; return 0; }
+    if (!r) { if (!patient || given >= fed + 1 || ++i > 2) return 1; Sleep(3); continue; }
+    if (!ready_told) { ready_told = 1; LOG("[video] the first picture has come out, brightness of its middle %u", y[row * (u32)(now.h / 2) + (u32)now.w / 2]); }
+    broken = 0; given++;
+    keep_from(y, uv, row, vdp_copy);
+  }
+}
+static int give_other(const u8 *a, u32 an, const u8 *b, u32 bn)
+{
+  if (!fed) given = 0;
+  gave_at = GetTickCount();
+  return vdp_give(a, an, b, bn) && collect_other(1);
 }
 
 static DWORD taker(void *unused)

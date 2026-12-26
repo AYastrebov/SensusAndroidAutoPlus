@@ -1,10 +1,19 @@
 # Android Auto+ in detail
 
-## Only for the IHU 3.2
-The app's program is built for the processors of both the 3.0 and the 3.2, but it could not show a picture on a 3.0. It decodes the phone's video with
-`libomxr_core.dll`, which only the 3.2 has. The 3.0 decodes on a separate processor, through other drivers, and this app has no code for that.
+## The IHU 3.0 and 3.1
+The 3.2 decodes the phone's video with `libomxr_core.dll`. The 3.0 does not have it: there a second processor decodes, reached through the drivers `VDP1:` and
+`CPM1:`. This branch has a second decoder for that, `src/vdp.c`, which is used only when `libomxr_core.dll` is missing. Everything else is the same as on the 3.2.
 
-Which hardware a 3.1 has is not known, so it is left out as well.
+**Tested on a PC:** the 3.0's own decoder library and this app were given the same video, and told the second processor the same, message for message
+(`tests/vdp_same.py`). The whole app also runs against a stand-in for that processor, with one that is busy, fails, or says nothing.
+
+**Not tested:** a real 3.0. The stand-in answers as the library expects it, but the real processor may do something else, and how fast its pictures can be read is
+not known. What a 3.1 has inside is not known either: the app takes whichever of the two decoders is there.
+
+Only one program at a time can use the 3.0's decoder. While Android Auto+ shows the phone, the car cannot play a film from a stick, and the other way round.
+
+**If you try it:** parked, with the engine on. Send the [log](#logs) in an [issue](https://github.com/aaayd/SensusAndroidAutoPlus/issues), whether it works or not: the
+lines with `[vdp]` and `[video]` tell what the decoder said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
 
 ## Wi-Fi: once, on the phone
 Open Android Auto's settings, tap *Version* ten times and accept the developer mode. After that the menu at the top right has *Start head unit server*.
@@ -42,7 +51,7 @@ Up to 0.1.3 this app was called AAProdigy, and its files and folders still are. 
 Windows CE 7 and Qt 5.1, so its protocol and pages are written anew here.
 
 ## Building and testing
-`python build.py car <XX>` makes `build/car/*.vbf`. `python tests/run.py` runs every test (needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
+`python build.py car <XX>` makes `build/car/*.vbf`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
 
-`core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c` and `screen.c` the picture, `sound.c` and `mic.c`
+`core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c`, `vdp.c` (the 3.0's decoder) and `screen.c` the picture, `sound.c` and `mic.c`
 the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window.

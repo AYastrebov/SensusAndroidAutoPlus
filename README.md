@@ -3,13 +3,15 @@
 > [!NOTE]
 > Yes, this is almost entirely written by an LLM. Do with that what you will.
 
-Android Auto on the full screen of Volvo Sensus head units with software 3.2, by cable or Wi-Fi, with picture, touch, music and spoken directions.
+Android Auto on the full screen of Volvo Sensus head units, by cable or Wi-Fi, with picture, touch, music and spoken directions.
 It is an app of its own and changes nothing in the car's system.
+
+> [!WARNING]
+> **This is the test branch for the IHU 3.0 and 3.1.** Nobody has tried it in a car yet: it is made from what the 3.0's own software does, and tested on a PC.
+> For an IHU 3.2, use the [main version](https://github.com/aaayd/SensusAndroidAutoPlus). [What is tested, and how to help](docs/DETAILS.md#the-ihu-30-and-31)
 
 > [!CAUTION]
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
->
-> **It is for the IHU 3.2 only.** [Why not the 3.0 and 3.1](docs/DETAILS.md#only-for-the-ihu-32)
 >
 > Apps have full access to the head unit. Only install apps from people you trust.
 
@@ -18,9 +20,9 @@ It is an app of its own and changes nothing in the car's system.
 
 ## How to connect
 
-You need a Sensus **IHU 3.2** that has the car's own Android Auto, and an Android phone with Android Auto set up.
+You need a Sensus **IHU 3.0 or 3.1** that has the car's own Android Auto, and an Android phone with Android Auto set up.
 
-1. Install Android Auto+ with [Homebrew](https://github.com/aaayd/SPAppstore).
+1. In [Homebrew](https://github.com/aaayd/SPAppstore), add the repository `aaayd/SPAppstore-Repo@3.0-test`, and install Android Auto+ from it.
 2. Turn off auto-launch of the car's own Android Auto.
 
 **By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open Android Auto+. Accept what the phone asks the first time.

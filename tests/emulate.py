@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..9> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..14> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -20,6 +20,7 @@ from unicorn.arm_const import *
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "tests"))
 from phone import Phone, one, pb, unpb  # noqa: E402
+import second  # noqa: E402
 
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
@@ -268,6 +269,16 @@ def picture(n, w, h, row, rows):
     return bytes(y), bytes(uv)
 
 
+VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video memory as the program sees it, and its second processor
+
+
+def make_30(**k):
+    global unit30
+    missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
+    unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
+    return unit30
+
+
 def omx_state(new):
     Decoder.state = new
     Decoder.log.append(("state", new))
@@ -295,7 +306,7 @@ def on_call(_uc, at, _size, _):
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW":
         r = handle(None); events[r] = bool(arg(2)); last_error = 0
-        if arg(3): Usb.events[wstr(arg(3))] = r; last_error = 183; assert wstr(arg(3)) in ("AOA_DEVICEATTACH_EVENT", "AOA_DATA_RECV_EVENT", "AOA_AOAPCMD_COMPLETE_EVENT"), "the car's app needs to hear this one"
+        if arg(3): Usb.events[wstr(arg(3))] = r; last_error = 183; assert wstr(arg(3)) in ("AOA_DEVICEATTACH_EVENT", "AOA_DATA_RECV_EVENT", "AOA_AOAPCMD_COMPLETE_EVENT") or wstr(arg(3)).startswith("AVCDEC"), "the car's app needs to hear this one"
     elif n == "WaitForMultipleObjects":
         hs = [u32(arg(1) + 4 * i) for i in range(arg(0))]; assert not arg(2) and arg(3) == 0xFFFFFFFF
 
@@ -337,6 +348,7 @@ def on_call(_uc, at, _size, _):
     elif n == "CreateFileW":
         name, w, how = wstr(arg(0)), arg(1) & 0x40000000, arg(4)
         if name == "AOA1:": r = handle("aoa") if not missing & {"AOA1:"} else 0xFFFFFFFF; last_error = 2 if r == 0xFFFFFFFF else 0
+        elif name in ("VDP1:", "CPM1:"): r = handle(name) if unit30 and unit30.open(name) else 0xFFFFFFFF; last_error = 0 if r != 0xFFFFFFFF else 55
         elif name.startswith("DUM"):
             there = name == "DUM%d:" % Usb.place and Usb.there and not Usb.connected and not Usb.back_at and not Usb.enum_at
             r = handle("dum") if there else 0xFFFFFFFF; last_error = 0 if there else 55
@@ -360,7 +372,8 @@ def on_call(_uc, at, _size, _):
     elif n == "FlushFileBuffers": files[arg(0)].flush(); r = 1
     elif n == "CloseHandle":
         f = files.pop(arg(0), None); r = 1
-        if hasattr(f, "close"): f.close()
+        if f in ("VDP1:", "CPM1:"): unit30.close(f)
+        elif hasattr(f, "close"): f.close()
     elif n == "DeleteFileW":
         try: os.remove(real(wstr(arg(0)))); r = 1
         except OSError: pass
@@ -404,6 +417,7 @@ def on_call(_uc, at, _size, _):
         if i < len(have):
             a = arg(1); assert u32(a) == (564 if n[0] == "P" else 1076), u32(a); wput(a + (36 if n[0] == "P" else 32), have[i]); r = 1
     # the driver
+    elif n == "DeviceIoControl" and files[arg(0)] in ("VDP1:", "CPM1:"): r = unit30.control(files[arg(0)], *[arg(i) for i in range(1, 6)])
     elif n == "DeviceIoControl": r = aoa_control(*[arg(i) for i in range(7)])
     elif n in ("FindFirstDevice", "FindNextDevice"):
         a = arg(2) if n == "FindFirstDevice" else arg(1); assert u32(a) == 1584
@@ -1130,6 +1144,64 @@ def story_12():
     program(9, "ANDROIDAUTO"); advance(2500); hold(); n = len(p.holds); hold(who=9)
     check("the car's own app started again: it is found again", (n, len(p.holds)) == (2, 3), (n, p.holds, the_log()[-600:]))
     p.message(7, 0x8005, pb((1, 1), (2, 0), (3, 0), (4, 2))); advance(1500); check("and the microphone reaches the phone", len(p.mic) > 16000, len(p.mic))
+
+
+def story_13():
+    """an IHU 3.0: its own decoder, with every kind of piece; the messages are kept for vdp_same.py"""
+    d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d); open(os.path.join(d, "settings.txt"), "w", newline="").write("resolution = 1080\r\n")
+    s = make_30(); start(); place(4); advance(4000)
+    p = new_phone(); plug(p); check("up", until(lambda: p.stage == "encrypted" and p.services, 20000)); p.open_all(); until(lambda: p.last(1, 0x8008)); p.message(1, 0x8001, pb((1, 1), (2, 0)))
+    sent = []
+
+    def give(unit, config=b""):
+        if config: p.message(1, 1, config)
+        p.data(1, len(sent) * 33333, unit); sent.append(config + unit); advance(33)
+    LONG, SHORT = b"\0\0\0\1", b"\0\0\1"
+    body = lambda n: bytes(1 + b % 255 for b in rnd.randbytes(n))
+    give(LONG + b"\x65" + body(200000), LONG + b"\x67SPS" + LONG + b"\x68PPS")
+    advance(300); v = dict(unpb(one(p.services[1][1], 4))); x, wide = v[3] // 2, 1920 - v[3]
+    y, uv = expected(0, 1920, 1080, 2048, 1088, x, wide)
+    check("the picture of 1080 lines arrives, the right part of it, from point %d" % x, drawn.get(11) == (wide, 1080, 0x1909, y) and drawn.get(12) == (wide // 2, 540, 0x190A, uv), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
+    give(SHORT + b"\x41" + body(500) + SHORT + b"\x41" + body(700)); give(LONG + b"\x41" + body(9) + b"\0\0\3\1" + body(9) + b"\0\0"); give(LONG + b"\x09\x10" + SHORT + b"\x41" + body(3000) + b"\0\0\0\0")
+    for i in range(130): s.keep = 1 + i // 30 % 3; give(b"".join(rnd.choice((LONG, SHORT)) + b"\x41" + body(rnd.choice((3, 400, 9000, 60000))) for _ in range(rnd.randint(1, 4))))
+    s.keep = 1; at = lambda: sum(next(t[1] for t in reversed(s.trace) if t[0] == "pieces")[-2:]) - s.ring_at      # where the ring goes on
+    for spare in (0, 1, 2):                               # a piece that fills the ring exactly, or nearly
+        while not s.ring_n * .6 < at() < s.ring_n * .9: give(LONG + b"\x41" + body(50000))
+        give(LONG + b"\x41" + body(s.ring_n - at() - spare - 1))
+    advance(300)
+    split = lambda u: [q for q in __import__("re").split(rb"\x00\x00+\x01", u) if q]
+    check("every piece came through, %d pictures in %d pieces, the ring went round" % (len(sent), sum(map(len, s.units))), s.units == [split(u) for u in sent], (len(s.units), len(sent)))
+    check("as many pictures as were sent", s.given == len(sent) and p.acks[1] == len(sent) + 1, (s.given, len(sent), p.acks[1]))
+    y, uv = expected(s.given - 1, 1920, 1080, 2048, 1088, x, wide); check("and the last one is on the screen", drawn[11][3] == y and drawn[12][3] == uv)
+    unplug(); advance(3000); check("closed: decoder, memory and drivers", not (s.opened or s.mapped or s.vdp or s.cpm) and s.trace[-1][0] == 0x4107, (s.opened, s.mapped, s.vdp, s.cpm))
+    __import__("pickle").dump({"sent": sent, "trace": s.trace, "size": s.size, "keep": [1] * 4 + [1 + i // 30 % 3 for i in range(130)] + [1] * (len(sent) - 134)}, open(os.path.join(OUT, "trace.bin"), "wb"))
+    check("the log says which one", "this may be an IHU 3.0" in the_log() and "[vdp] opened for 1920x1080: 0" in the_log())
+
+
+def story_14():
+    """an IHU 3.0 on a bad day: the car shows something itself, a decoder that fails, keeps pictures back, or says nothing"""
+    s = make_30(); s.vdp = 1; start(); place(4); advance(1500)
+    p = new_phone(); plug(p); check("up", session(p)); [(video(p, i, config=True), advance(1000)) for i in range(9)]; n = the_log().count("the car itself may be")
+    check("the car has the decoder: said, and tried again now and then", props["videoBad"] == 1 and 2 <= n <= 5 and Usb.phone is p and not s.cpm, (props["videoBad"], n, s.cpm))
+    s.vdp = 0; advance(3500); asked_again = [m[0] for c, _, k, m in p.got if (c, k) == (1, 0x8008)][-2:] == [(1, 2), (1, 1)]; video(p, 1, config=True)
+    check("when it is free again, the phone is asked for a whole picture, and it works", asked_again and until(lambda: s.given >= 1 and props["videoBad"] == 0) and s.size == (1280, 720), (asked_again, s.given, s.size, props["videoBad"]))
+    for i in range(200): video(p, 2 + i); advance(33)
+    s.late = 1; n = s.given
+    for i in range(5): video(p, i); advance(33)
+    advance(100); check("a picture it keeps back is fetched, although the phone sends no more", s.given == n + 5 and drawn[11][3] == expected(s.given - 1, 1280, 720, 2048, 736, (1280 - drawn[11][0]) // 2, drawn[11][0])[0], (s.given, n))
+    s.late = 0; s.errors = [-2, 0]; video(p, 6); advance(100); check("nothing to decode is no error", s.opened and "decoding fails" not in the_log())
+    s.errors = [-7]; video(p, 7); advance(100); video(p, 8); advance(300)
+    check("an error: started anew, and the phone sends a whole picture", s.opened and "the decoder is started anew" in the_log() and [m[0] for c, _, k, m in p.got if (c, k) == (1, 0x8008)][-2:] == [(1, 2), (1, 1)], the_log()[-800:])
+    n = s.given; video(p, 9, config=True); advance(200); check("it decodes again", s.given > n)
+    s.keep, last, n = 9, [now], s.n                       # it gives a piece back every 40 ms; the ring is full all the time, and nothing in use may be written over
+    slow = lambda: s.waiting and now - last[0] > 40 and (s.release(), last.__setitem__(0, now)); every.append(slow)
+    for i in range(40): video(p, i, rnd.choice((90000, 120000, 40000, 170000))); advance(20)
+    advance(1500); every.remove(slow); check("a full ring is waited for", s.n == n + 40 and "not given back" not in the_log(), (s.n - n, the_log()[-600:]))
+    ok = [video(p, 10 + i) or advance(33) for i in range(6)]; advance(9000); check("pieces that never come back do not hang it", "none of the last pictures" in the_log() and props["stage"] == 6, the_log()[-800:])
+    s.keep = 1; s.held = {}; s.waiting = []; unplug(); advance(4000); s.silent = True; p = new_phone(); plug(p); session(p)
+    ok = until(lambda: props["resolution"] == 480 and Usb.phone is not p and Usb.connected, 40000); p = Usb.phone; session(p); advance(4000)
+    check("a silent processor: 480 is tried, then it is said, and the session lives", ok and "within a second" in the_log() and props["videoBad"] == 1 and props["stage"] == 6, (ok, props["videoBad"], props["stage"], the_log()[-800:]))
+    unplug(); advance(3000); check("nothing is left open", not (s.vdp or s.cpm or s.mapped), (s.vdp, s.cpm, s.mapped))
 
 
 started = time.time()

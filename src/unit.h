@@ -101,6 +101,13 @@ void session_ui(ui_state *u);
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
 
+/* ---- vdp.c: the decoder of an IHU 3.0. All on one thread. ---- */
+int vdp_open(int w, int h, int fps);                     /* 1: it runs, 0: it does not, -1: the car itself has it */
+int vdp_give(const u8 *a, u32 an, const u8 *b, u32 bn);
+int vdp_next(const u8 **y, const u8 **uv, u32 *row);     /* 1: a picture, valid until the next call, 0: none now, -1: it has given up */
+void *vdp_copy(void *to, const void *from, size_t n);    /* from the video memory, a row or less */
+void vdp_close(void);
+
 /* ---- video.c ---- */
 void video_start(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream; once per session */
 void video_push(const u8 *p, u32 n, u32 ts, int config);
