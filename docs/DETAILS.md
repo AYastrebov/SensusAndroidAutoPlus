@@ -76,11 +76,13 @@ makes things on it larger or smaller. In the log: `[map]`.
 
 **The live map** (*Maps on the driver display*, `driver_display_map = 3`): **an experiment.** A 3.0 goes another way, see below. On a 3.2 it has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Switch it off if that happens to you; the still map does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
 map, 640x480, on the plane that the unit's own navigation uses for that display (`src/plane.c`; how it is reached was read in the code of a 3.2). It is still decoded on the processor,
-which gets half of one core at most; how many pictures a second that gives on the unit is not known. Anything unexpected (another kind of display, another size, an OpenGL error) and the small still map is shown
+which gets half of one core at most; how many pictures a second that gives on the unit is not known. Anything unexpected (another kind of display, another size, other addresses) and the small still map is shown
 instead, when no route runs. If the app ends while the live map is starting, it is left alone until the switch is turned off and on. What to know:
-- The navigation draws into the same place. With its own map live, the two may take turns. `[plane]` in the log says how many frames were not seen on the display.
+- The map has two buffers of its own, and while it is live the display reads those instead of the navigation's (two addresses in the display's registers). The navigation goes on drawing into its own, unseen, so the two no longer
+  take turns as in 2.0.0. **This way has not run in a car.** It writes only after it has found the car's own addresses in those registers; if the car or another program changes them, it says so in the log (`[plane]`) or gives up.
+- The addresses are put back when the map ends, by the crash handler if the program crashes, and at the next start if it was killed (`data\plane.own` is the note of it). Until then a killed app leaves its last picture there.
 - **It only shows if you change the driver display application to Map** in the car.
-- When the phone draws nothing, the live map is switched off or the phone is gone, the place is wiped, and the navigation's map is back when it draws next.
+- When the phone draws nothing, the live map is switched off or the phone is gone, the navigation's map is back at once.
 
 **The live map on an IHU 3.0** goes another way, and has been seen in a car. The picture is decoded by FFmpeg's H.264 decoder (`src/clusterdec.c`), whose ARM code makes it
 about 12 pictures a second there, and drawn on the surface that the unit has for that display (`src/clusterout.c`), by a thread that everything else goes before. The

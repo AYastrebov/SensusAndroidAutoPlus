@@ -190,6 +190,10 @@ void map_end(void);                                    /* the app closes */
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
 int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */
+void plane_repair(void);                               /* once Qt is up: what a run that died has left on the driver display */
+void plane_crash(void);                                /* from the crash handler */
+void plane_stop(void);                                 /* the app closes: nothing goes on the display from now on */
+int plane_busy(void);                                  /* 1: it has not been given back yet */
 int plane_draw(const u8 *y, int w, int h);             /* 0: it does not work */
 void plane_close(void);
 void plane_forget(void);

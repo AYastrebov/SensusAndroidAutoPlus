@@ -304,9 +304,31 @@ def omx_state(new):
 
 
 class Plane:
-    size, buffers, show, window, owner, unit, canvas, corners, fails, other = (640, 480), [0x30000000, 0x3012C000], False, 0, None, 0, None, None, "", False
-    calls, frames, texture = [], [], {}
-    kind = 2                                             # of the driver display: 1 is the 8-inch one, 2 the 12.3-inch one
+    """The driver display's plane as DTD.dll and GraphicsLib.dll have it: two addresses in registers, of which `front` says the one that is
+    read; memory by its physical address, seen by the program 0x20000000 below; the car's own two buffers, which its navigation goes on
+    flipping (nav). The display shows what it reads, so every write is checked: our own memory, whole, and not the piece on show."""
+    ROOM, BYTES, APART = 0x130000, 640 * 480 * 4, 0x20000000
+    size, number, kind = (640, 480), 2, 2                 # kind of the driver display: 1 is the 8-inch one, 2 the 12.3-inch one
+    regs, cars, front = {0x1B6: 0x50000000, 0x1B7: 0x50130000}, [0x50000000, 0x50130000], 0
+    regs[0x27D] = 0x20
+    pieces, free, objects = {}, [0x50000000 + 0x130000 * i for i in range(2, 8)], {}
+    fails, version, frames, calls, looks = "", "11.103", [], [], []
+
+    mapped, goes = False, False
+
+    def map():
+        if Plane.mapped: return
+        Plane.mapped = True; uc.mem_map(0x30000000, 0xA00000)
+        for a in Plane.cars: uc.mem_write(a - Plane.APART, b"\x11" * Plane.BYTES)
+    def shown(): return Plane.regs[0x1B6 + Plane.front]
+    def whose(): a = Plane.shown(); return "hidden" if Plane.regs[0x27D] & 0xF0 != 0x20 else "car" if a in Plane.cars else "ours" if a in Plane.pieces.values() else "freed"
+    def picture(): return bytes(uc.mem_read(Plane.shown() - Plane.APART, Plane.BYTES))
+    def nav(): Plane.front ^= 1; Plane.looks.append(Plane.whose())      # the navigation has drawn, into its own memory, and flips
+
+    def write(number, value):
+        assert number in (0x1B6, 0x1B7), "register %x" % number
+        assert value in Plane.cars or value in Plane.pieces.values(), "the display is to read %x" % value
+        Plane.regs[number] = value
 
 
 def on_call(_uc, at, _size, _):
@@ -379,6 +401,7 @@ def on_call(_uc, at, _size, _):
     elif n == "CreateFileW":
         name, w, how = wstr(arg(0)), arg(1) & 0x40000000, arg(4)
         if name == "AOA1:": r = handle("aoa") if not missing & {"AOA1:"} else 0xFFFFFFFF; last_error = 2 if r == 0xFFFFFFFF else 0
+        elif name == "DTD1:": r = handle("dtd") if "DTD1:" not in Plane.fails else 0xFFFFFFFF; last_error = 55
         elif name in ("VDP1:", "CPM1:"): r = handle(name) if unit30 and unit30.open(name) else 0xFFFFFFFF; last_error = 0 if r != 0xFFFFFFFF else 55
         elif name.startswith("DUM"):
             there = name == "DUM%d:" % Usb.place and Usb.there and not Usb.connected and not Usb.back_at and not Usb.enum_at
@@ -397,6 +420,7 @@ def on_call(_uc, at, _size, _):
             assert len(d) <= 0x4000, "too much for the driver"
             if Usb.connected and not Usb.deaf: Usb.phone.feed(d); w32(arg(3), len(d)); r = 1
             else: w32(arg(3), 0); last_error = 1167
+        elif "note" in Plane.fails and f.name.endswith("plane.own"): w32(arg(3), 0); last_error = 112      # the disk is full
         else: f.write(d); w32(arg(3), len(d)); r = 1
     elif n == "SetFilePointer": files[arg(0)].seek(s32(arg(1)), arg(3)); r = files[arg(0)].tell()
     elif n == "GetFileSize": files[arg(0)].flush() if files[arg(0)].writable() else 0; r = os.fstat(files[arg(0)].fileno()).st_size
@@ -450,6 +474,17 @@ def on_call(_uc, at, _size, _):
             a = arg(1); assert u32(a) == (564 if n[0] == "P" else 1076), u32(a); wput(a + (36 if n[0] == "P" else 32), have[i]); r = 1
     # the driver
     elif n == "DeviceIoControl" and files[arg(0)] in ("VDP1:", "CPM1:"): r = unit30.control(files[arg(0)], *[arg(i) for i in range(1, 6)])
+    elif n == "DeviceIoControl" and files[arg(0)] == "dtd":
+        code, a = arg(1), arg(2)
+        if code == 0x12090003: r = int(wstr(a) == Plane.version and arg(3) == 14)
+        elif code == 0x8000000C: assert arg(3) == arg(5) == 4; r = int("read" not in Plane.fails); w32(arg(4), Plane.regs[u32(a)]); w32(arg(6), 4)
+        else:
+            assert code == 0x80000008 and arg(3) == 4 + 12 * u32(a) and arg(5) == 16, hex(code)
+            old, r = Plane.shown(), int("write" not in Plane.fails)
+            if old in Plane.pieces.values() and Plane.frames and STORY in ("22", "25"): assert Plane.picture() == Plane.frames[-1][1], "painted while it was on show"
+            for i in range(u32(a) if r else 0): assert u32(a + 12 + 12 * i) == 0xFFFFFFFF; Plane.write(u32(a + 4 + 12 * i), u32(a + 8 + 12 * i))
+            if r and Plane.shown() not in Plane.cars:
+                assert current is not gui and Plane.shown() != old, "the same buffer again"; Plane.frames.append((now, Plane.picture()))
     elif n == "DeviceIoControl": r = aoa_control(*[arg(i) for i in range(7)])
     elif n in ("FindFirstDevice", "FindNextDevice"):
         a = arg(2) if n == "FindFirstDevice" else arg(1); assert u32(a) == 1584
@@ -553,32 +588,28 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?registerApp"): tiles.append(wstr(u32(arg(1))))
     elif n.startswith("?type@QEvent"): r = u32(arg(0))
     elif n.startswith("?key@QKeyEvent"): r = u32(arg(0) + 4)
-    # the driver display's plane, two buffers, and the second drawing context; Plane.other draws in between, as the navigation may
-    elif n == "NGFX_GetSurfaceInfo": assert (arg(0), arg(1)) == (0, 1); w32(arg(2), *Plane.size, 0, *Plane.buffers, 0)
-    elif n == "NGFX_Show": assert arg(0) == 1; Plane.show = True
-    elif n.startswith("egl"):
-        assert current is not gui, "Qt's own thread"
-        Plane.calls.append(n)
-        if n == Plane.fails: r = 0
-        elif n == "eglChooseConfig": w32(arg(2), 0x51); w32(arg(4), 1); r = 1
-        elif n == "eglCreateWindowSurface": assert (u32(arg(2)), u32(arg(2) + 4), u32(arg(2) + 8), u32(arg(2) + 12)) == (640, 480, *Plane.buffers); Plane.window = arg(2); r = 0x53
-        elif n == "eglMakeCurrent": Plane.owner = current if arg(3) else None; r = 1
-        elif n == "eglSwapBuffers":
-            assert Plane.owner is current; Plane.buffers.reverse(); Plane.frames.append((now, Plane.canvas)); Plane.canvas = None; r = 1
-            if Plane.other: Plane.buffers.reverse()
-        elif n == "eglGetError": r = 0x3000
-        else: r = 0x52
-    elif n.startswith("gl") and Plane.owner is current:
-        if n in ("glGetShaderiv", "glGetProgramiv"): w32(arg(2), 1)
-        elif n in ("glCreateShader", "glCreateProgram"): r = 6
-        elif n == "glActiveTexture": Plane.unit = arg(0) - 0x84C0
-        elif n in ("glTexImage2D", "glTexSubImage2D"):
-            w, h = (arg(3), arg(4)) if n == "glTexImage2D" else (arg(4), arg(5))
-            Plane.texture[Plane.unit] = (w, h, bytes(uc.mem_read(arg(8), w * h)))
-        elif n == "glVertexAttribPointer": Plane.corners = struct.unpack("<16f", uc.mem_read(arg(5), 64))
-        elif n == "glViewport": assert tuple(arg(i) for i in range(4)) == (0, 0, 640, 480)
-        elif n == "glDrawArrays": Plane.canvas = (dict(Plane.texture), Plane.corners)
-        elif n == "glClear": Plane.canvas = "clear"
+    # the driver display's plane, see Plane
+    elif n in ("NGFX_CreatePixmapSurface", "NGFX_DeletePixmapSurface", "NGFX_GetSurfaceInfo") or "NPrimarySurface@@" in n or "@NSurface@@" in n or "NUGMAccess@@" in n:
+        Plane.map(); Plane.calls.append(n)
+        if n in Plane.fails: r = 0
+        elif n == "NGFX_CreatePixmapSurface":
+            assert (arg(0), arg(1)) == (640, 480); r = alloc(0xF8); a = Plane.free.pop(0); Plane.pieces[r] = a; w32(arg(2), 640, 480, 0, a - Plane.APART, a - Plane.APART, 0)
+        elif n == "NGFX_DeletePixmapSurface":
+            a = Plane.pieces.pop(arg(0)); assert a not in (Plane.regs[0x1B6], Plane.regs[0x1B7]), "memory given back that the display reads"; Plane.free.append(a); r = 1
+        elif n == "NGFX_GetSurfaceInfo": assert (arg(0), arg(1)) == (0, 1); w32(arg(2), 640, 480, 0, *[a - Plane.APART for a in Plane.cars], 0)
+        elif n.startswith("??0NPrimary"): Plane.objects[arg(0)] = 1; r = arg(0)
+        elif n.startswith("??1NPrimary"): Plane.objects.pop(arg(0))
+        elif n.startswith("?Open@NPrimary"): assert arg(0) in Plane.objects and (arg(1), arg(2)) == (1, 0); w32(arg(0) + 8, Plane.number); w32(arg(0) + 0x20, *Plane.cars); r = 1
+        elif n.startswith("?Show@"): assert arg(0) in Plane.objects and arg(1) == 0xFFFFFFFF; Plane.regs[0x27D] |= 0x20
+        elif n.startswith("?GetWidth"): r = Plane.size[0]
+        elif n.startswith("?GetHeight"): r = Plane.size[1]
+        elif n.startswith("?GetCurrentDisplaying"): r = Plane.cars[Plane.front]; Plane.front ^= Plane.goes      # the navigation flips at the worst moment
+        elif n.startswith("?GetCurrent3DRender"): r = Plane.pieces[arg(0)] if arg(0) in Plane.pieces else Plane.cars[Plane.front ^ 1]
+        elif n.startswith("?Open@NUGM"): assert arg(1) in Plane.pieces.values() and arg(2) == Plane.BYTES; w32(arg(3), arg(1) - Plane.APART); r = 1
+        elif n.startswith("?Close@NUGM"): r = 1
+        elif n.startswith("??0NUGM"): r = arg(0)
+        else: assert n.startswith("??1NUGM"), n
+    elif n == "VirtualQuery": a = arg(0) & ~0xFFF; w32(arg(1), a, a, 4, 0xA00000 - (a - 0x30000000), 0x1000, 4 if "VirtualQuery" not in Plane.fails else 2, 0x20000); r = 28
     # OpenGL ES
     elif n.startswith("gl"):
         gl_calls[n] = gl_calls.get(n, 0) + 1
@@ -1633,7 +1664,7 @@ def live_map(part):
         while now < end:
             if state["sent"] - p.acks.get(11, 0) < 2:
                 p.data(11, 0, frames[state["i"] % len(frames)]); state["i"] += 1; state["sent"] += 1
-            advance(10)
+            advance(10); Plane.nav() if Plane.goes else None
 
     def begin(h=head):
         state.update(i=0, sent=p.acks.get(11, 0) + 1); p.message(11, 0x8001, pb((1, 0), (2, 0))); p.message(11, 1, h)
@@ -1641,59 +1672,78 @@ def live_map(part):
     def connect():
         global_phone = new_phone(); plug(global_phone); assert session(global_phone); advance(500); return global_phone
 
-    def seen(frame):
-        """what the shader makes of it, by its corners: the brightness and colours at a point of the display, from the top left"""
-        textures, c = frame
-        left, right, top, bottom = c[2], c[6], c[11], c[3]
-        assert (c[0], c[1], c[4], c[5], c[8], c[9]) == (-1, -1, 1, -1, -1, 1)
-
-        def at(x, y):
-            out = []
-            for k in range(3):
-                w, h, b = textures[k]; out.append(b[int((top + (bottom - top) * (y + .5) / 480) * h) * w + int((left + (right - left) * (x + .5) / 640) * w)])
-            l, d, e = (out[0] - 16) * 1.164, out[1] - 128, out[2] - 128
-            return tuple(max(0, min(255, round(v))) for v in (l + 1.596 * e, l - .392 * d - .813 * e, l + 2.017 * d))
-        return at
+    def seen(frame): return lambda x, y: tuple(frame[(y * 640 + x) * 4 + k] for k in (2, 1, 0))
     near = lambda c, d: all(abs(a - b) < 14 for a, b in zip(c, d))
 
     def colours(frame):                                  # the test picture has them in the corners of its middle square, 80 from the edge here
         a = seen(frame); return near(a(120, 40), (250, 20, 40)) and near(a(520, 40), (20, 200, 40)) and near(a(120, 440), (40, 80, 250)) and near(a(520, 440), (240, 220, 50))
     song = lambda: p.message(10, 0x8003, pb((1, "One"), (2, "Band"), (3, "Album")))
     start(); place(4); advance(2500)
+    own = os.path.join(DATA, "plane.own"); mine = lambda: Plane.whose() == "ours"; Plane.goes = True      # the navigation draws all the time
+    given_back = lambda: Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not Plane.pieces and not os.path.exists(own)
     if part == 0:
         emit("command(int,int)", 12, 1); p = connect(); begin(); draw(1500)
-        check("the small still map touches nothing of it", not Plane.calls and "GraphicsLib" not in str(files.values()) and p.acks[11] > 1)
+        check("the small still map touches nothing of it", not Plane.calls and "dtd" not in files.values() and p.acks[11] > 1)
         emit("command(int,int)", 12, 3); draw(800); check("live is kept, and waits for the next connection", not Plane.calls and "driver_display_map = 3" in open(os.path.join(DATA, "settings.txt")).read())
         unplug(); advance(2500); p = connect(); song()
         begin(black[0]); p.data(11, 0, black[1][0]); state["sent"] += 1; advance(600); check("nothing drawn by the phone: the navigation keeps the display", not Plane.frames and not Plane.calls)
-        begin(); draw(100); check("a mark while it starts", os.path.exists(marker))
-        draw(3900); ours = [f for f in Plane.frames if f[1] != "clear"]
-        check("the live map: %d frames in 4 s, the plane is on" % len(ours), len(ours) > 60 and Plane.show, len(ours))
+        begin(); draw(100); check("a mark while it starts, and a note of what is ours", os.path.exists(marker) and struct.unpack("<2I", open(own, "rb").read()) == tuple(Plane.pieces.values()))
+        Plane.looks.clear(); draw(3900); ours = Plane.frames
+        check("the live map: %d frames in 4 s" % len(ours), len(ours) > 60 and mine(), len(ours))
+        check("no flicker: the navigation flips %d times, and never is its map on the display" % len(Plane.looks), len(Plane.looks) > 300 and set(Plane.looks) == {"ours"}, set(Plane.looks))
         check("the 640x480 in the middle, the right way up, in the right colours", colours(ours[-1][1]), [seen(ours[-1][1])(x, y) for x, y in ((120, 40), (520, 40), (120, 440), (520, 440))])
+        check("every frame is whole and opaque, the first as well", all(f[1][3::4] == b"\xff" * (640 * 480) for f in ours))
+        check("the car's own buffers are untouched", all(bytes(uc.mem_read(a - Plane.APART, Plane.BYTES)) == b"\x11" * Plane.BYTES for a in Plane.cars))
+        check("a buffer that was on the display rests for 20 ms before it is painted", min(b[0] - a[0] for a, b in zip(ours, ours[1:])) >= 20)
         check("every picture is answered for once", 0 <= state["sent"] - p.acks[11] <= 2, (state["sent"], p.acks[11]))
         check("the mark is gone", not os.path.exists(marker))
         check("the cover's place is left to the song", Dim.shown[-1][1][3] == "One" and not Dim.shown[-1][2].endswith(".img"), Dim.shown[-1][1:3])
         return
     if part == 3:
-        emit("command(int,int)", 12, 3); p = connect(); song(); begin(); draw(1000)
-        big = gl_calls.get("glDrawArrays", 0); p.message(1, 0x8001, pb((1, 1), (2, 0))) if not big else None
-        n = len(Plane.frames); begin(black[0]); p.data(11, 0, black[1][0]); state["sent"] += 1; advance(500); wiped = [f[1] for f in Plane.frames[n:]][-3:]
-        check("the phone draws no map any more: wiped, given back", wiped == ["clear"] * 3 and Plane.owner is None and Plane.calls[-1] == "eglDestroyContext", wiped)
-        begin(); draw(1000); check("and here again", Plane.frames[-1][1] != "clear" and colours(Plane.frames[-1][1]))
-        Plane.show = False; draw(1500); check("the navigation has hidden the plane: it is on again", Plane.show)
-        Plane.other = True; draw(1500); Plane.other = False
-        n = len(Plane.frames); emit("command(int,int)", 12, 0); advance(600); check("switched off: wiped at once", [f[1] for f in Plane.frames[-3:]] == ["clear"] * 3 and Plane.owner is None)
-        lost = re.findall(r"closed after (\d+) frames, (\d+) of them not seen", the_log()); check("the log tells when another draws there too: %s" % lost[-1:], int(lost[0][1]) == 0 and int(lost[-1][1]) > 10, lost)
+        emit("command(int,int)", 12, 3); p = connect(); song(); begin(); draw(1000); check("it is on the display", mine())
+        begin(black[0]); p.data(11, 0, black[1][0]); state["sent"] += 1; advance(500); check("the phone draws no map any more: the car's addresses are back, then our memory is freed", given_back(), Plane.whose())
+        check("the navigation's own map is there at once, not wiped", Plane.picture() == b"\x11" * Plane.BYTES)
+        begin(); draw(1000); check("and here again", mine() and colours(Plane.frames[-1][1]))
+        Plane.regs[0x27D] = 0; draw(300); check("the navigation has hidden the plane: it is on again at once", mine())
+        n = len(Plane.frames); Plane.cars[:] = [Plane.free.pop(), Plane.free.pop()]; [uc.mem_write(a - Plane.APART, b"\x11" * Plane.BYTES) for a in Plane.cars]; Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]})
+        draw(500); check("the unit sets its display up anew, with other memory: ours once more", mine() and len(Plane.frames) > n + 5 and "ours once more" in the_log())
+        emit("command(int,int)", 12, 0); advance(600); check("switched off: the new addresses are put back", given_back(), (Plane.regs, Plane.cars))
+        check("the navigation had nothing to show: no old map of its own comes back", Plane.picture() == bytes(Plane.BYTES))
+        emit("command(int,int)", 12, 3); unplug(); advance(2500); p = connect(); begin(); draw(1000); check("and with the next connection", mine())
+        other = Plane.free.pop(); Plane.regs.update({0x1B6: other, 0x1B7: other}); draw(500); check("another program takes the display: it is left to that one", Plane.regs[0x1B6] == Plane.regs[0x1B7] == other and not Plane.pieces and "another program has" in the_log())
+        Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}); unplug(); advance(2500); p = connect(); begin(); draw(1000); check("gone again, and so is the other: it works", mine())
+        for i in range(12): Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}); draw(150)
+        check("taken back all the time: given up", given_back() and "again and again" in the_log()); unplug(); advance(2500); p = connect(); begin(); draw(1000); check("shown once more", mine())
+        rec, ctx, info = alloc(80), alloc(80), alloc(8); w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+        call(Car.crash, info); check("the program crashes: the car's addresses are put back by the handler", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars)
+        n = len(Plane.frames); draw(600); check("the program lives on: the map does not come back in this run, and all is given back", len(Plane.frames) == n and given_back(), (len(Plane.frames) - n, Plane.regs))
         return
+    if part == 4:
+        emit("command(int,int)", 12, 3); p = connect(); begin(); draw(1000); check("it is on the display", mine())
+        Plane.fails = "write"; unplug(); advance(2500); check("the driver refuses to put the addresses back: our memory is kept for it", mine() and len(Plane.pieces) == 2 and os.path.exists(own) and "cannot be put back" in the_log(), Plane.regs)
+        Plane.fails = ""; p = connect(); begin(); draw(1000); check("with the next connection it is done, and it works again", mine() and len(Plane.pieces) == 2 and the_log().count("[plane] ours are") == 2, Plane.pieces)
+        Plane.cars[:] = [Plane.free.pop(), Plane.free.pop()]; Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}); was = dict(Plane.regs)
+        rec, ctx, info = alloc(80), alloc(80), alloc(8); w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+        call(Car.crash, info); check("the unit has set its display up anew, then a crash: its new addresses are not touched", Plane.regs == was, Plane.regs)
+        return
+    if part == 5:
+        Plane.kind = 0; emit("command(int,int)", 12, 3); p = connect(); begin(); draw(1000); check("asked which display it has", "?GetCombinedInstrument@APS_SharedMemoryCarConfigGetter@@QAAEXZ" in called and not Plane.frames)
+        Plane.kind = 2; check("closed in the middle of that", close()); check("nothing of ours came on the display", Plane.whose() == "car" and not Plane.frames, Plane.regs)
+        advance(4000); check("nor after that", Plane.whose() == "car" and not Plane.frames, Plane.regs); check("and it does not count as a crash", not os.path.exists(marker)); return
+    if part == 6:
+        emit("command(int,int)", 12, 3); p = connect(); begin(); draw(1000); check("it is on the display", mine())
+        check("the app is closed: the car's map is back before the program ends", close() and given_back(), (Plane.regs, Plane.pieces)); return
     emit("command(int,int)", 12, 3)
-    for what, change in (("the 8-inch display", dict(kind=1)), ("another size", dict(size=(800, 480))), ("no window surface", dict(fails="eglCreateWindowSurface")), ("no context", dict(fails="eglCreateContext")), ("a swap that fails", dict(fails="eglSwapBuffers")))[3 * part - 3:3 * part]:
+    for what, change in (("the 8-inch display", dict(kind=1)), ("another driver", dict(version="11.104")), ("another size", dict(size=(800, 480))), ("another plane", dict(number=3)), ("other addresses in the registers", dict(cars=[0x50000000, 0x50260000])),
+                         ("no driver", dict(fails="DTD1:")), ("no memory", dict(fails="NGFX_CreatePixmapSurface")), ("a view that is not all there", dict(fails="VirtualQuery")), ("a write that fails", dict(fails="write")), ("a read that fails", dict(fails="read")), ("a full disk", dict(fails="note")))[5 * part - 5:5 * part + (part == 2)]:
         old = {k: getattr(Plane, k) for k in change}; [setattr(Plane, k, v) for k, v in change.items()]
-        n = len(Plane.frames); p = connect(); song(); p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); begin(); draw(4000)
-        check("%s: the small still map instead" % what, len(Plane.frames) == n and Dim.shown[-1][2].endswith(".img") and Plane.owner is None and not os.path.exists(marker), (len(Plane.frames) - n, Dim.shown[-1][1:3]))
+        n = len(Plane.frames); before = dict(Plane.regs); p = connect(); song(); p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); begin(); draw(4000)
+        check("%s: the small still map instead, and nothing is changed" % what, len(Plane.frames) == n and Dim.shown[-1][2].endswith(".img") and Plane.regs == before and not os.path.exists(marker), (len(Plane.frames) - n, Dim.shown[-1][1:3], Plane.regs))
+        check("and no memory is kept", not Plane.pieces and not os.path.exists(own), Plane.pieces)
         [setattr(Plane, k, v) for k, v in old.items()]; unplug(); advance(2500)
     if part == 1: return
-    Plane.kind = 0; n = len(Plane.frames); p = connect(); begin(); draw(2000); check("not known which display it has: asked again for 3 s, without the mark of a start on the disk", len(Plane.frames) == n and not os.path.exists(os.path.join(DATA, "plane.try"))); draw(2500); check("and with the next connection it works again, also if the unit does not say which display it has", colours(Plane.frames[-1][1])); unplug(); advance(2500)
-    check("the cable is pulled: wiped", [f[1] for f in Plane.frames[-3:]] == ["clear"] * 3 and Plane.owner is None)
+    Plane.kind = 0; n = len(Plane.frames); p = connect(); begin(); draw(2000); check("not known which display it has: asked again for 3 s, without the mark of a start on the disk", len(Plane.frames) == n and not os.path.exists(os.path.join(DATA, "plane.try"))); draw(2500); check("and with the next connection it works again, also if the unit does not say which display it has", mine() and colours(Plane.frames[-1][1])); unplug(); advance(2500)
+    check("the cable is pulled: given back", Plane.whose() == "car" and Plane.regs[0x1B6] == Plane.cars[0], Plane.regs)
 
 
 def story_22():
@@ -1702,17 +1752,17 @@ def story_22():
 
 
 def story_23():
-    """the live map: another display, another plane, no window"""
+    """the live map: another display, another plane, other addresses, another driver"""
     live_map(1)
 
 
 def story_24():
-    """the live map: OpenGL refuses, and it works again after that"""
+    """the live map: the driver or the memory refuses, and it works again after that"""
     live_map(2)
 
 
 def story_25():
-    """the live map: the phone draws none any more, another program draws there too, switched off"""
+    """the live map: the phone draws none any more, others want the display too, switched off, a crash"""
     live_map(3)
 
 
@@ -1904,6 +1954,55 @@ def story_31():
         ok = until(lambda: Usb.accessory_resets > n, 15000); gone = (now - t) / 1000; Usb.deaf = False
         ok = ok and until(lambda: Usb.connected and Usb.phone is not p, 15000); p = Usb.phone
         check("then connected anew by itself, after %.1f s" % gone, ok and gone < 10 and session(p), (gone, props["head"])); advance(62000)
+
+
+def left_behind(regs, fails=""):
+    """the last run ended with the live map on the display; its memory stays taken. Since then the map has been switched off"""
+    os.makedirs(DATA, exist_ok=True); own = os.path.join(DATA, "plane.own"); a, b = Plane.free.pop(0), Plane.free.pop(0); Plane.pieces.update({1: a, 2: b}); Plane.map(); Plane.front = 1
+    open(own, "wb").write(struct.pack("<2I", a, b)); Plane.regs.update({0x1B6: regs(a, b), 0x1B7: regs(a, b)} if regs else {}); Plane.fails = fails
+    start(); place(4); advance(2500); return os.path.exists(own)
+
+
+def story_33():
+    """the live map was on the driver display when the last run ended: the next start puts the car's own back"""
+    note = left_behind(lambda a, b: b); check("the car's addresses are back, and the note is gone", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not note and "put back: done" in the_log(), Plane.regs)
+
+
+def story_34():
+    """the same, but the driver refuses: the note stays for the next start"""
+    note = left_behind(lambda a, b: a, "write"); check("said, and the note stays", note and "put back: refused" in the_log())
+
+
+def story_35():
+    """the same, but the unit has been restarted since, or another program has the display: nothing is written"""
+    note = left_behind(None); check("nothing to do", Plane.whose() == "car" and not note and "already" in the_log(), Plane.regs)
+
+
+def close():
+    """the event loop ends, and with it the program: true when its first thread has come to its end"""
+    timers.clear(); gui.wake, gui.on, gui.then = now, None, lambda: 0; threads.append(gui)
+    return until(lambda: gui not in threads, 9000)
+
+
+def story_36():
+    """the live map was on the driver display when the last run ended, and putting it right has ended the program twice: not a third time"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "plane.fix"), "wb").write(b"\2")
+    note = left_behind(lambda a, b: a); check("left alone, and said", not note and not os.path.exists(os.path.join(DATA, "plane.fix")) and "NPrimary" not in str(Plane.calls) and "left alone" in the_log(), Plane.calls)
+
+
+def story_37():
+    """the live map: the addresses cannot be put back at first; a crash after the unit has set its display up anew"""
+    live_map(4)
+
+
+def story_38():
+    """the live map: the app is closed while it asks which display there is"""
+    live_map(5)
+
+
+def story_39():
+    """the live map: the app is closed while the map is on the display"""
+    live_map(6)
 
 
 started = time.time()

@@ -2,7 +2,7 @@
  * It is decoded here with h264bsd, on the processor, so that the car's own decoder stays the big picture's alone. The phone sends
  * the next picture only after the last one has been acknowledged, and that is how it is held to two a second, or fewer on a slow
  * unit: a ninth of one core's time at most. With the switch off, none of this is started and the phone hears nothing of it.
- * Live (driver_display_map = 3, not tried in a car) it goes to plane.c instead, as fast as the phone draws and half of a core allows. */
+ * Live (driver_display_map = 3, an experiment) it goes to plane.c instead, as fast as the phone draws and half of a core allows. */
 #include "unit.h"
 
 void *h264bsdAlloc(void);
@@ -115,8 +115,9 @@ static int live(const u8 *y, u32 w, u32 h)
 
 void map_end(void)                                     /* the app closes: wipe the display, but do not hang on a driver that does not answer */
 {
+  plane_stop();
   map_start(0);
-  for (int i = 0; i < 100 && drawing; i++) Sleep(10);
+  for (int i = 0; i < 100 && plane_busy(); i++) Sleep(10);
 }
 
 int map_shown(void) { return ready; }
@@ -178,14 +179,13 @@ static DWORD map_thread(void *unused)
       u32 id, idr, holes;
       u8 *y, *newest = 0;
       while ((y = h264bsdNextOutputPicture(dec, &id, &idr, &holes)) != 0) newest = y;
-      u32 decoded = GetTickCount() - t;
       int any = newest ? live(newest, h264bsdPicWidth(dec) * 16, h264bsdPicHeight(dec) * 16) : 0;
       if (any < 0) any = take(newest, h264bsdPicWidth(dec) * 16, h264bsdPicHeight(dec) * 16);
       if (any != empty) { empty = any; LOG("[map] %ux%u: %s", h264bsdPicWidth(dec) * 16, h264bsdPicHeight(dec) * 16, any > 0 ? "there is a map" : any ? "too small" : "nothing is drawn on it"); }
       t = GetTickCount() - t;
       if (t > most) most = t;
       if (pictures++ < 3 || pictures % 200 == 0) LOG("[map] picture %u took %u ms", pictures, t);
-      if (drawing) due = GetTickCount() + decoded;      /* the wait for the display costs nothing */
+      if (drawing) due = GetTickCount() + t;            /* half of one core: it is painted by the processor too */
       else due = GetTickCount() + (t * 8 < PACE ? PACE : t * 8 > 3000 ? 3000 : t * 8);
       if (!wrong) bad = 0;
     }
