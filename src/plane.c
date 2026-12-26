@@ -164,7 +164,9 @@ static int other_display(void)
   if (!make || !kind || !drop) return 0;
   make(setting);
   int k = kind(setting) & 0xFF;
+  if (!k) mark(0);                                     /* the app may be closed meanwhile: that is no crash */
   for (int i = 0; !k && i < 300; i++) { Sleep(10); k = kind(setting) & 0xFF; }      /* not known yet: the navigation asks for 3 s too, then takes it for 2 */
+  mark(1);
   drop(setting);
   LOG("[plane] the unit says its driver display is of kind %d", k);
   return k && k != 2;

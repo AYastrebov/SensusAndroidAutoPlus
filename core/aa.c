@@ -61,6 +61,7 @@ struct aa {
   int map_on, map_set, map_told;                       /* wanted; the phone has set it up; what it was told: 1 the map is seen, 0 it is not */
   int below, below_told, layout_trouble;               /* aa_layout */
   u32 layout_at;
+  char lanes[64];                                      /* as last told */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
   int focus_wanted; u32 focus_at;
@@ -604,11 +605,34 @@ static int inner(const u8 *p, u32 n, int field, pbr *found)
   return 0;
 }
 
+static void lanes(aa *s, const u8 *step, u32 n)        /* see AA_EV_LANES. Twelve lanes of four arrows fit. */
+{
+  char t[sizeof s->lanes];
+  int o = 0, count = 0;
+  pbr l, d;
+  pb_read(&l, step, n);
+  while (count < 12 && pb_next(&l)) if (l.field == 3 && l.type == 2) {
+    int arrows = 0;
+    if (count++) t[o++] = ' ';
+    pb_read(&d, l.data, l.len);
+    while (arrows < 4 && pb_next(&d)) if (d.field == 1 && d.type == 2) {
+      u32 shape = (u32)pb_get(d.data, d.len, 1, 0);
+      t[o++] = (char)((pb_get(d.data, d.len, 2, 0) ? 'A' : '0') + (shape < 10 ? shape : 0));
+      arrows++;
+    }
+    if (!arrows) t[o++] = '0';
+  }
+  t[o] = 0;
+  if (str_eq(t, s->lanes)) return;
+  memcpy(s->lanes, t, sizeof t);
+  event(s, AA_EV_LANES, count, 0, t);
+}
+
 static void on_navigation(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160] = "", d[60] = "";
   pbr r, q, x;
-  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) event(s, AA_EV_TURN, 0, 0, ""); }     /* 1 it guides, 3 it looks for another way */
+  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
   else if (id == 0x8004) {
     int side = 0, what = 0;
     pb_read(&r, p, n);
@@ -629,6 +653,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     event(s, AA_EV_TURN, what > 0 && what < 51 ? sign_of[what] : 0, 1, t);
+    lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (!inner(p, n, 1, &r) || !inner(r.data, r.len, 1, &q)) return;
     int unit = (int)pb_get(q.data, q.len, 3, 0);
@@ -778,7 +803,7 @@ void aa_start(aa *s, const aa_config *c)
   s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1;
   s->below = s->below_told = 0; s->layout_at = 0;
-  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2;
+  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
   s->started = s->heard = s->summed = s->stage_at = now;

@@ -1,4 +1,4 @@
-/* dim.c - the driver display: what plays, with its cover, and while the phone guides the next turn in its place. Only if the user has switched it on,
+/* dim.c - the driver display: what plays, with its cover, and while the phone guides the next turn in its place, with the lanes to take. Only if the user has switched it on,
  * the phone's small map (src/map.c) is there instead of the cover, as a still now and then; if they want it always, instead of the turn's sign too: the turn stays in words.
  * QVICIFBuiltInDIM of QtVictoriaIF.dll takes four lines and the path of a picture; the car shows them while this app has the sound.
  * On an 8-inch driver display the car always leaves the picture out (SoundArea.csc, DimSize 1), so the turn is in the first line in words too.
@@ -31,37 +31,62 @@ void dim_again(void) { again = 1; }                    /* the car has given the 
 /* ---- the cover ---- */
 static void le(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
 
-static u8 *smaller(const u8 *p, u32 n, u32 *out)       /* with the unit's Qt: a BMP of SIDE x SIDE, each point the mean of four */
+/* the unit's Qt reads a picture */
+static struct { void *(*make)(void *); void (*drop)(void *); int (*load)(void *, const u8 *, int, const char *), (*width)(const void *), (*height)(const void *); u32 (*pixel)(const void *, int, int); } qt;
+typedef struct { u32 image[16]; int w, h; } source;    /* a QImage has 12 bytes */
+
+static int source_open(source *s, const u8 *p, u32 n)  /* 1: it can be read, and source_close is due */
 {
   static HANDLE gui;
-  if (!gui) gui = dll_load("Qt5Gui.dll");
-  void *(*make)(void *) = dll_function(gui, "??0QImage@@QAA@XZ");
-  void (*drop)(void *) = dll_function(gui, "??1QImage@@UAA@XZ");
-  int (*load)(void *, const u8 *, int, const char *) = dll_function(gui, "?loadFromData@QImage@@QAA_NPBEHPBD@Z");
-  int (*width)(const void *) = dll_function(gui, "?width@QImage@@QBAHXZ"), (*height)(const void *) = dll_function(gui, "?height@QImage@@QBAHXZ");
-  u32 (*pixel)(const void *, int, int) = dll_function(gui, "?pixel@QImage@@QBAIHH@Z");
-  u32 image[16];                                       /* a QImage has 12 bytes */
-  u8 *b = 0;
-  if (!make || !drop || !load || !width || !height || !pixel) return 0;
-  make(image);
-  int w = 0, h = 0;
-  if (load(image, p, (int)n, 0) & 0xFF) { w = width(image); h = height(image); }
-  if (w > 0 && h > 0 && w <= 4096 && h <= 4096 && (b = ihu_alloc(54 + SIDE * SIDE * 3)) != 0) {
-    b[0] = 'B'; b[1] = 'M'; le(b + 2, 54 + SIDE * SIDE * 3); le(b + 6, 0); le(b + 10, 54);
-    le(b + 14, 40); le(b + 18, SIDE); le(b + 22, SIDE); le(b + 26, 1 | 24 << 16); le(b + 30, 0); le(b + 34, SIDE * SIDE * 3); le(b + 38, 2835); le(b + 42, 2835); le(b + 46, 0); le(b + 50, 0);
-    for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) {
-      u32 r = 0, g = 0, l = 0;
-      for (int k = 0; k < 4; k++) {
-        u32 c = pixel(image, (x * 2 + k % 2) * w / (SIDE * 2), (y * 2 + k / 2) * h / (SIDE * 2));
-        r += c >> 16 & 255; g += c >> 8 & 255; l += c & 255;
-      }
-      u8 *q = b + 54 + ((SIDE - 1 - y) * SIDE + x) * 3;
-      q[0] = (u8)(l / 4); q[1] = (u8)(g / 4); q[2] = (u8)(r / 4);
-    }
-    *out = 54 + SIDE * SIDE * 3;
+  if (!gui) {
+    HANDLE g = dll_load("Qt5Gui.dll");
+    qt.make = dll_function(g, "??0QImage@@QAA@XZ");
+    qt.drop = dll_function(g, "??1QImage@@UAA@XZ");
+    qt.load = dll_function(g, "?loadFromData@QImage@@QAA_NPBEHPBD@Z");
+    qt.width = dll_function(g, "?width@QImage@@QBAHXZ"); qt.height = dll_function(g, "?height@QImage@@QBAHXZ");
+    qt.pixel = dll_function(g, "?pixel@QImage@@QBAIHH@Z");
+    gui = g;                                           /* last: covers and lanes may come from two threads */
   }
-  drop(image);
-  LOG("[dim] a cover of %u kB, %dx%d, is %s", n >> 10, w, h, b ? "made smaller" : "left out: it cannot be read");
+  s->w = s->h = 0;
+  if (!qt.make || !qt.drop || !qt.load || !qt.width || !qt.height || !qt.pixel) return 0;
+  qt.make(s->image);
+  if (qt.load(s->image, p, (int)n, 0) & 0xFF) { s->w = qt.width(s->image); s->h = qt.height(s->image); }
+  if (s->w > 0 && s->h > 0 && s->w <= 4096 && s->h <= 4096) return 1;
+  qt.drop(s->image);
+  return 0;
+}
+static void source_close(source *s) { qt.drop(s->image); }
+static u32 source_mean(const source *s, int x, int y, int side)      /* the point x, y of it as a square of this side: the mean of four */
+{
+  u32 r = 0, g = 0, b = 0;
+  for (int k = 0; k < 4; k++) {
+    u32 c = qt.pixel(s->image, (x * 2 + k % 2) * s->w / (side * 2), (y * 2 + k / 2) * s->h / (side * 2));
+    r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255;
+  }
+  return r / 4 << 16 | g / 4 << 8 | b / 4;
+}
+
+#define BMP_SIZE (54 + SIDE * SIDE * 3)
+static u8 *bmp_new(void)
+{
+  u8 *b = ihu_alloc(BMP_SIZE);
+  if (!b) return 0;
+  b[0] = 'B'; b[1] = 'M'; le(b + 2, BMP_SIZE); le(b + 6, 0); le(b + 10, 54);
+  le(b + 14, 40); le(b + 18, SIDE); le(b + 22, SIDE); le(b + 26, 1 | 24 << 16); le(b + 30, 0); le(b + 34, SIDE * SIDE * 3); le(b + 38, 2835); le(b + 42, 2835); le(b + 46, 0); le(b + 50, 0);
+  return b;
+}
+static void dot(u8 *b, int x, int y, u32 c) { u8 *q = b + 54 + ((SIDE - 1 - y) * SIDE + x) * 3; q[0] = (u8)c; q[1] = (u8)(c >> 8); q[2] = (u8)(c >> 16); }
+
+static u8 *smaller(const u8 *p, u32 n, u32 *out)       /* a BMP of SIDE x SIDE */
+{
+  source s;
+  u8 *b = 0;
+  if (source_open(&s, p, n)) {
+    if ((b = bmp_new()) != 0) for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) dot(b, x, y, source_mean(&s, x, y, SIDE));
+    source_close(&s);
+    *out = BMP_SIZE;
+  }
+  LOG("[dim] a cover of %u kB, %dx%d, is %s", n >> 10, s.w, s.h, b ? "made smaller" : "left out: it cannot be read");
   return b;
 }
 
@@ -117,6 +142,96 @@ static void take_map(void)
   if (put == sizeof b) narrow(map_file, sizeof map_file, w); else { map_file[0] = 0; LOGE("[dim] the map cannot be written, error %u", GetLastError()); }
 }
 
+/* ---- the lanes, below the sign of the turn. The car shows the picture as 100 x 100 points ---- */
+#define SIGN 124                                       /* the sign's side then: the middle of it, as if it were WHOLE wide. The signs have wide margins */
+#define WHOLE 182
+#define ROW 64                                         /* the height of the arrows */
+/* the arrows to the right as strokes, in hundredths of their square, y down; those to the left are mirrored */
+static const u8 strokes[5][5][4] = {
+  { { 50, 94, 50, 14 }, { 50, 14, 34, 30 }, { 50, 14, 66, 30 } },                                              /* straight */
+  { { 50, 94, 50, 58 }, { 50, 58, 78, 30 }, { 78, 30, 56, 30 }, { 78, 30, 78, 52 } },                          /* slight */
+  { { 50, 94, 50, 44 }, { 50, 44, 88, 44 }, { 88, 44, 72, 28 }, { 88, 44, 72, 60 } },                          /* normal */
+  { { 50, 94, 50, 30 }, { 50, 30, 80, 60 }, { 80, 60, 58, 60 }, { 80, 60, 80, 38 } },                          /* sharp */
+  { { 40, 94, 40, 24 }, { 40, 24, 76, 24 }, { 76, 24, 76, 62 }, { 76, 62, 60, 46 }, { 76, 62, 92, 46 } } };    /* U-turn */
+
+static int on_arrow(int shape, int x, int y, int w, int h)     /* x, y in 1/400 of a point, in an arrow of w x h points */
+{
+  if (shape < 1 || shape > 9) return 0;
+  int thick = w * 44 < 1536 ? w * 44 : 1536;           /* half of a stroke: many lanes make the arrows narrow, not thin */
+  if (shape > 1 && shape % 2 == 0) x = 400 * w - x;
+  for (int i = 0; i < 5; i++) {
+    const u8 *k = strokes[shape / 2][i];
+    if (!k[1]) break;
+    int ax = k[0] * 4 * w, ay = k[1] * 4 * h, vx = k[2] * 4 * w - ax, vy = k[3] * 4 * h - ay, px = x - ax, py = y - ay, length = vx * vx + vy * vy, along = px * vx + py * vy;
+    if (along < 0) { if (px * px + py * py <= thick * thick) return 1; continue; }
+    if (along > length) { px -= vx; py -= vy; if (px * px + py * py <= thick * thick) return 1; continue; }
+    int64_t off = (int64_t)px * vy - (int64_t)py * vx;
+    if (off * off <= (int64_t)(thick * thick) * length) return 1;
+  }
+  return 0;
+}
+static u32 mix(u32 a, u32 b, u32 part, u32 of)         /* part/of of b */
+{
+  u32 c = 0;
+  for (int i = 0; i < 24; i += 8) c |= ((a >> i & 255) * (of - part) + (b >> i & 255) * part) / of << i;
+  return c;
+}
+
+static void lanes_draw(u8 *b, const char *t, u32 ground)
+{
+  u32 faint = mix(ground, 0xFFFFFF, 2, 5);
+  int count = 1;
+  for (const char *c = t; *c; c++) count += *c == ' ';
+  int cell = SIDE / count, wide = cell < ROW ? cell : ROW, high = wide * 2 < ROW ? wide * 2 : ROW, left = (SIDE - count * wide) / 2, top = SIDE - 4 - ROW + (ROW - high) / 2;
+  for (; *t; left += wide) {
+    for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) {
+      u32 take = 0, other = 0;
+      for (int k = 0; k < 16; k++) {                   /* 4 x 4 points of each */
+        int gx = (x * 4 + k % 4) * 100, gy = (y * 4 + k / 4) * 100, hit = 0;
+        for (const char *c = t; *c && *c != ' '; c++) if (hit < 2 && on_arrow(*c >= 'A' ? *c - 'A' : *c - '0', gx, gy, wide, high)) hit = *c >= 'A' ? 2 : 1;
+        take += hit == 2; other += hit == 1;
+      }
+      if (take || other) dot(b, left + x, top + y, mix(mix(ground, faint, other, 16 - take ? 16 - take : 1), 0xFFFFFF, take, 16));
+    }
+    while (*t && *t != ' ') t++;
+    if (*t) t++;
+  }
+}
+
+static const char *lanes_picture(int sign, const wchar_t *file, const char *t)     /* the path of sign and lanes together, "" if it does not work */
+{
+  static char path[300], drawn[64];
+  static int drawn_sign, turn;
+  wchar_t w[320];
+  DWORD put = 0, n = 0;
+  source s;
+  if (sign == drawn_sign && str_eq(t, drawn)) return path;
+  drawn_sign = sign; fmt(drawn, sizeof drawn, "%s", t); path[0] = 0;
+  u8 *p = (u8 *)ihu_read_file(file, &n), *b = 0;
+  if (p && source_open(&s, p, n)) {
+    if ((b = bmp_new()) != 0) {
+      u32 ground = source_mean(&s, 0, 0, WHOLE);
+      for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) {
+        int sx = x - (SIDE - SIGN) / 2;
+        dot(b, x, y, sx >= 0 && sx < SIGN && y < SIGN ? source_mean(&s, sx + (WHOLE - SIGN) / 2, y + (WHOLE - SIGN) / 2, WHOLE) : ground);
+      }
+      lanes_draw(b, t, ground);
+    }
+    source_close(&s);
+  }
+  if (p) ihu_free(p);
+  if (b) {
+    turn = (turn + 1) % 4;                             /* the car reads the file after the call, and another change may be drawn before it is told of this one */
+    wsprintfW(w, L"%slanes%d.bmp", g_data, turn);
+    HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, BMP_SIZE, &put, 0); CloseHandle(h); }
+    if (put == BMP_SIZE) narrow(path, sizeof path, w);
+    ihu_free(b);
+  }
+  LOG("[dim] lanes %s: %s", t, path[0] ? "drawn" : "cannot be drawn, the sign alone");
+  return path;
+}
+
 /* ---- what is to be seen ---- */
 typedef struct { char line[4][170], picture[300]; } view;
 
@@ -135,8 +250,11 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
     fmt(v->line[1], sizeof v->line[1], "%s", u->turn);
     fmt(v->line[2], sizeof v->line[2], "%s", u->artist);
     fmt(v->line[3], sizeof v->line[3], "%s", u->title);
-    wsprintfW(w, L"%sturn%d.png", g_app, u->sign > 0 && u->sign < AA_SIGNS ? u->sign : AA_SIGN_STRAIGHT);
-    if (map && g_set.map == 2) memcpy(v->picture, map_file, sizeof map_file); else narrow(v->picture, sizeof v->picture, w);      /* the words tell the turn, the picture is the map's */
+    int sign = u->sign > 0 && u->sign < AA_SIGNS ? u->sign : AA_SIGN_STRAIGHT;
+    wsprintfW(w, L"%sturn%d.png", g_app, sign);
+    if (map && g_set.map == 2) memcpy(v->picture, map_file, sizeof map_file);      /* the words tell the turn, the picture is the map's */
+    else if (u->lanes[0]) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes));
+    if (!v->picture[0]) narrow(v->picture, sizeof v->picture, w);
     return 1;
   }
   if (!map && !u->title[0] && !u->artist[0]) return 0;
