@@ -7,6 +7,10 @@ Android Auto on the full screen of Volvo Sensus head units with software 3.2, by
 and the song or the next turn on the driver display.
 It is an app of its own and changes nothing in the car's system.
 
+> [!WARNING]
+> **This is the beta branch.** It is in the repository `aaayd/SPAppstore-Repo@beta`, also for the [IHU 3.0 and 3.1](docs/DETAILS.md#the-ihu-30-and-31), where nobody has tried it yet.
+> For everyday use, take the [main version](https://github.com/aaayd/SensusAndroidAutoPlus).
+
 > [!CAUTION]
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >

@@ -40,11 +40,11 @@ static DWORD wheel_thread(void *unused)
   const volatile u32 *info = 0, *call = 0;
   HANDLE hi = 0, hc = 0;
   int id = -1, told = 0;
-  u32 type = 9, before = 9, down = 0, seen = 0;
+  u32 type = 9, before = 9, down = 0, seen = 0, same = 0, last = 0, calls = 0;
   (void)unused;
   Sleep(2000);
   for (u32 i = 0; ; i++) {
-    if (i % 100 == 0 || !call) {
+    if (i % 1000 == 0 || !call) {
       if (!info) info = shared(L"UI_FUNCDB_SHAREDINFO_MEMORY", &hi);
       int now = info ? number(info) : -1;
       if (now != id || !call) {
@@ -58,13 +58,20 @@ static DWORD wheel_thread(void *unused)
       }
       if (!call) { Sleep(2000); continue; }
     }
+    u32 f = call[4];
+    if (f != last && calls < 80) { calls++; LOGD("[wheel] the car calls %x", f); }     /* which calls come at all: only their numbers */
+    last = f;
     u32 t = call[4] == KEY_CALL && call[5] == KEY_VOICE ? call[6] : 9;
     if (down && GetTickCount() - down > 2000) down = 0;
-    if (t != type && t == before) {                    /* read twice the same: a call is written word by word over the one before it */
+    same = t == before ? same + 1 : 0;
+    /* Read twice the same: a call is written word by word over the one before it. A hold whose press was not seen, as another call came right after
+     * it, has to stand for longer. */
+    if (t != type && same >= (t == HELD && !down ? 4u : 1u)) {
       type = t;
       if (t <= RELEASED && seen++ < 60) LOG("[wheel] the voice button is %s", what[t]);
       if (t == PRESSED) down = GetTickCount() | 1;
-      else if (t == HELD && down && GetTickCount() - down > 500) {
+      else if (t == HELD && (!down || GetTickCount() - down > 500)) {
+        if (!down) LOG("[wheel] its press was not seen");
         int r = session_voice();
         LOG("[wheel] %s", r > 0 ? "the phone is asked to listen" : r < 0 ? "the phone listens already" : "no phone is connected");
         down = 0;
@@ -72,7 +79,7 @@ static DWORD wheel_thread(void *unused)
       else if (t == RELEASED) down = 0;
     }
     before = t;
-    Sleep(down ? 1 : 20);                              /* after the press, the next calls can follow each other within milliseconds */
+    Sleep(down ? 1 : 2);                               /* the next call can follow within milliseconds, and nothing keeps the one before it */
   }
   return 0;
 }

@@ -1160,6 +1160,16 @@ def story_12():
     for slow in (1, 3): advance(2200); key(1); tell(AA | 4); advance(200); key(0, slow=slow); advance(300); key(2, slow=slow); advance(300)
     check("what is left of an old call is not taken for a hold", len(p.holds) == 1, p.holds)
     hold(slow=1); check("a call seen while it is being written is still understood", len(p.holds) == 2, p.holds)
+    p.message(0, 17, pb((1, 1))); p.message(0, 17, pb((1, 2))); advance(100); keys = len(p.keys)
+    key(0); advance(6); tell(AA | 9); advance(900); key(1); advance(40); tell(AA | 4); advance(300); n = len(p.holds); key(2)
+    check("another call right after the press does not hide the hold", n == 3, (n, the_log()[-900:]))
+    p.message(0, 17, pb((1, 1))); advance(2000); check("the phone listens: it is asked no other way", len(p.keys) == keys and "after way 1 of asking" in the_log(), p.keys)
+    p.message(0, 17, pb((1, 2))); advance(100); p.holds.clear(); hold(); advance(1600)
+    check("a phone that does not listen is asked with a short press", p.keys[keys:] == [(84, 1), (84, 0)], p.keys)
+    p.message(0, 17, pb((1, 1))); advance(3000); check("which works, and that is the end of it", len(p.keys) == keys + 2 and "after way 2 of asking" in the_log(), p.keys)
+    p.message(0, 17, pb((1, 2))); advance(100); hold(); advance(6500)
+    check("one that never does: three ways, and the log says so", p.keys[keys + 2:] == [(84, 1), (84, 0), (219, 1), (219, 0)] and "whichever way it is asked" in the_log(), p.keys)
+    p.holds[:] = [(84, 1)] * 2
     for k in (0, 1, 2): tell(AA | 2, 0, k); advance(700)
     tell(AA | 1, 3, 1); advance(100)
     check("other keys and other calls mean nothing", len(p.holds) == 2, p.holds)
@@ -1250,26 +1260,29 @@ def story_15():
     # guidance
     song("Six", "Secret Band", "Album", art); advance(1200); n = len(Dim.shown)
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(1500)
-    check("the next turn takes its place", last()[0] == ["350 m", "Main Street", "Secret Band", "Six"] and Dim.shown[-1][3] == turn_file(2), last())
+    check("the next turn takes its place", last()[0] == ["Left, 350 m", "Main Street", "Secret Band", "Six"] and Dim.shown[-1][3] == turn_file(2), last())
     check("nobody has to know our folder: the path is a plain one", all(32 < ord(c) < 127 for c in last()[1]) and len(last()[1]) < 125, last()[1])
     for m in range(340, 240, -5): p.message(9, 0x8005, pb((1, m))); advance(100)
-    advance(1000); at = [t for t, *_ in Dim.shown[n:]]
-    check("a quick countdown is not sent faster than every 0.7 s, and ends right", last()[0][0] == "245 m" and min(b - a for a, b in zip(at, at[1:])) >= 700, at)
-    n = len(Dim.asked); advance(3000); check("what is shown is not sent again", len(Dim.asked) == n)
+    advance(2300); at = [t for t, *_ in Dim.shown[n:]]
+    check("a quick countdown is not sent faster than every 2 s, and ends right", last()[0][0] == "Left, 245 m" and len(at) >= 2 and min(b - a for a, b in zip(at, at[1:])) >= 2000, at)
+    n, was = len(Dim.asked), last(); advance(9000); check("the last one goes twice, as the car drops some, and then no more", len(Dim.asked) == n + 1 and last() == was, len(Dim.asked) - n)
+    p.message(9, 0x8004, pb((1, "High Street"), (2, 2), (3, 4))); advance(900); check("another turn does not wait", last()[0][:2] == ["Right, 245 m", "High Street"] and Dim.shown[-1][3] == turn_file(3), last())
+    p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(900)
     # the switch
     emit("command(int,int)", 11, 1); advance(1200); check("set to music: the song again, at once", last()[0][3] == "Six" and Dim.shown[-1][3] == art and props["display"] == 1, last())
     p.message(9, 0x8005, pb((1, 100))); advance(1200); check("and the turns stay away", last()[0][0] == "Android Auto+", last())
-    emit("command(int,int)", 11, 0); advance(1200); n = len(Dim.asked); check("off: cleared", last() == ([""] * 4, "") and "driver_display = 0" in open(os.path.join(DATA, "settings.txt")).read(), last())
+    emit("command(int,int)", 11, 0); advance(5000); n = len(Dim.asked); check("off: cleared", last() == ([""] * 4, "") and "driver_display = 0" in open(os.path.join(DATA, "settings.txt")).read(), last())
     song("Seven", "Secret Band"); p.message(9, 0x8005, pb((1, 90))); advance(2000); check("and left alone", len(Dim.asked) == n)
-    emit("command(int,int)", 11, 2); advance(1200); check("on again: the turn", last()[0] == ["90 m", "Main Street", "Secret Band", "Seven"], last())
+    emit("command(int,int)", 11, 2); advance(1200); check("on again: the turn", last()[0] == ["Left, 90 m", "Main Street", "Secret Band", "Seven"], last())
     p.message(9, 0x8003, pb((1, 2))); advance(1200); check("the way ends: the song", last() == (["Android Auto+", "Secret Band", "", "Seven"], ""), last())
     # the car
-    p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); advance(500); tell_car(6, 0); advance(1000); n = len(Dim.shown); tell_car(6, 1); advance(1500)
+    p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); advance(500); tell_car(6, 0); advance(4000); n = len(Dim.shown); tell_car(6, 1); advance(1500)
     check("after another source had the sound, it is told anew", len(Dim.shown) == n + 1 and last()[0][3] == "Seven", (len(Dim.shown) - n, last()))
     Dim.takes = False; n = len(Dim.asked); song("Eight", "Secret Band"); advance(11000); m = len(Dim.asked) - n; Dim.takes = True; advance(6000)
     check("refused: tried again now and then", 2 <= m <= 4 and last()[0][3] == "Eight", (m, last()))
     unplug(); advance(3000); check("without a phone: cleared", last() == ([""] * 4, ""), last())
     p = new_phone(); plug(p); check("the next phone", session(p)); advance(1500); check("does not begin with the last one's song", last() == ([""] * 4, ""), last())
+    check("the log says whose sound it is, and which sign", "the sound is another's" in the_log() and "sign 3, with a picture: taken" in the_log())
     check("no song or street in the log", not [w for w in ("Secret", "Main Street", "Seven") if w in the_log()])
 
 

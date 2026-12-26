@@ -28,7 +28,7 @@ for live in (False, True):
         stick = os.path.join(root, "UH1"); os.makedirs(stick)
         shutil.copy(mine, stick); name = os.path.basename(mine)
         f = U.entry(U.look(), name)
-        H.check(tag + "listed as Android Auto+, 0x000000DA, new", (f["name"], f["id"], f["state"], f["versionCode"]) == ("Android Auto+", "0x000000DA", "available", 9), f)
+        H.check(tag + "listed as Android Auto+, 0x000000DA, new", (f["name"], f["id"], f["state"], f["versionCode"]) == ("Android Auto+", "0x000000DA", "available", 10), f)
         s = U.install(name)
         app = os.path.join(root, "HDD3", "Qt", "0x000000DA", "app")
         H.check(tag + "installed without an error", s["job"]["error"] == "" and s["job"]["live"] == live, s["job"])

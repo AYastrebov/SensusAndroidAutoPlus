@@ -27,15 +27,16 @@ Its auto-launch has to be off, because the unit closes this app when the car's o
 
 ## The voice button
 Hold the voice button on the steering wheel for about a second, and the phone's assistant listens, as with the car's own Android Auto. A short press is
-still the car's own voice control.
+still the car's own voice control. This does not work in every car yet. In the log, `[wheel]` lines say whether the button was noticed, and `[aa]` lines after it
+whether the phone listened.
 
 ## The driver display
 The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
-cover's place: its sign as the picture, and the distance and road as text. It is the turn, not the map. *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
+cover's place: its sign as the picture, and the turn in words, the distance and the road as text ("Left, 350 m"). It is the turn, not the map. *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
 it changes at once.
 
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
-sound, so with the radio on it probably shows the radio. An IHU 3.0 takes the lines but no picture. In the log, lines with `[dim]` say what was given and whether the car took it.
+sound, so with the radio on it probably shows the radio. An **8-inch driver display** shows the text only: there the car leaves out the picture of every app. An IHU 3.0 takes the lines but no picture. In the log, lines with `[dim]` say what was given, whether the car took it, and whose sound it was.
 
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one that aasdk, OpenAuto and the

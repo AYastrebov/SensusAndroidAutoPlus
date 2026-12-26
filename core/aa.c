@@ -43,7 +43,8 @@ struct aa {
   aa_config conf;
   identity id;
   tls tls;
-  int stage, tls_on, plain_done, greeted_again, talking;
+  int stage, tls_on, plain_done, greeted_again, talking, voice_try;
+  u32 voice_at;
   /* coming in */
   u8 frame[8 + 65536];
   u32 have;
@@ -342,7 +343,7 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     s->plain_done = 1;                                 /* aa_tick ends it once the answer has left */
     return;
   case M_BYE_ANSWER: set_stage(s, AA_ENDED, "goodbye said"); return;
-  case M_VOICE: s->talking = pb_get(p, n, 1, 0) == 1; say(s, AA_INFO, "[aa] voice session %s", s->talking ? "starts" : "ends"); return;
+  case M_VOICE: s->talking = pb_get(p, n, 1, 0) == 1; if (s->talking && s->voice_try) { say(s, AA_INFO, "[aa] the phone listens, after way %d of asking", s->voice_try); s->voice_try = 0; } say(s, AA_INFO, "[aa] voice session %s", s->talking ? "starts" : "ends"); return;
   case M_AUDIO_ASK: {
     static const char *const what[] = { "?", "all", "for a moment", "for a moment, others softer", "released" };
     int type = (int)pb_get(p, n, 1, 0);
@@ -700,7 +701,7 @@ void aa_start(aa *s, const aa_config *c)
 {
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
-  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->ping_open = 0; s->first = s->last = 0;
+  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
   s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
@@ -722,6 +723,7 @@ void aa_bye(aa *s)
   send_int(s, CH_CONTROL, F_CRYPT, M_BYE, 1, 1);
 }
 
+static int key(aa *s, int code, int down, int held);
 void aa_tick(aa *s)
 {
   static const u32 patience[] = { 0, 25000, 15000, 15000, 15000, 20000 };
@@ -739,6 +741,11 @@ void aa_tick(aa *s)
   if (s->focus_wanted && now - s->focus_at > 1500) {   /* the car has not answered: the phone must not wait for ever */
     say(s, AA_ERROR, "[aa] no answer from the car about the sound");
     aa_audio_focus(s, AA_FOCUS_LOSS, 0);
+  }
+  if (s->voice_try && now - s->voice_at > 1500) {      /* asked for its assistant, and it does not listen: the other ways, as some phones may want them */
+    int k = s->voice_try == 1 ? AA_KEY_SEARCH : AA_KEY_ASSIST;
+    if (s->voice_try == 3) { s->voice_try = 0; say(s, AA_ERROR, "[aa] the phone does not start to listen, whichever way it is asked"); }
+    else { s->voice_try++; s->voice_at = now; say(s, AA_INFO, "[aa] the phone does not listen yet: key %d, down and up", k); key(s, k, 1, 0); key(s, k, 0, 0); }
   }
   if (s->stage >= AA_CHANNELS && now - s->pinged > 2000) {
     if (s->ping_open && now - s->heard > 10000) { set_stage(s, AA_FAILED, "nothing heard from the phone for ten seconds"); return; }
@@ -795,8 +802,16 @@ static int key(aa *s, int code, int down, int held)
 }
 void aa_key(aa *s, int code, int down) { key(s, code, down, 0); }
 
-/* The unit's own Android Auto sends just this one message: the search key, down, as a long press. No "up" follows. */
-int aa_voice(aa *s) { return !live(s) ? 0 : s->talking ? -1 : key(s, AA_KEY_SEARCH, 1, 1); }
+/* The unit's own Android Auto sends just this one message: the search key, down, as a long press. No "up" follows.
+ * If the phone does not listen after that, aa_tick asks in other ways. */
+int aa_voice(aa *s)
+{
+  if (!live(s)) return 0;
+  if (s->talking || s->voice_try) return -1;
+  if (!key(s, AA_KEY_SEARCH, 1, 1)) return 0;
+  s->voice_try = 1; s->voice_at = s->host.ms(s->host.ctx);
+  return 1;
+}
 
 void aa_audio_focus(aa *s, int state, int by_itself)
 {

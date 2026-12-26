@@ -1,5 +1,6 @@
 /* dim.c - the driver display: what plays, with its cover, and while the phone guides the next turn in its place.
  * QVICIFBuiltInDIM of QtVictoriaIF.dll takes four lines and the path of a picture; the car shows them while this app has the sound.
+ * On an 8-inch driver display the car always leaves the picture out (SoundArea.csc, DimSize 1), so the turn is in the first line in words too.
  * Its DIMManager.exe reads the picture itself (PNG, JPEG or BMP, 8 to 153599 bytes) and scales it. An IHU 3.0 takes the lines only. */
 #include "unit.h"
 
@@ -96,13 +97,17 @@ static void take_cover(void)
 /* ---- what is to be seen ---- */
 typedef struct { char line[4][170], picture[300]; } view;
 
+static const char *const words[AA_SIGNS] = { "", "Straight on", "Left", "Right", "Slight left", "Slight right", "Sharp left", "Sharp right", "U-turn left", "U-turn right",
+  "Keep left", "Keep right", "Merge", "Roundabout, left", "Roundabout, right", "Ferry", "Arriving" };
+
 static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the song, 0: nothing */
 {
   wchar_t w[320];
   memset(v, 0, sizeof *v);
   if (!g_set.display || u->stage != AA_RUNNING) return 0;
   if (g_set.display == 2 && u->guiding) {
-    fmt(v->line[0], sizeof v->line[0], "%s", u->distance);
+    const char *word = words[u->sign > 0 && u->sign < AA_SIGNS ? u->sign : 0];
+    fmt(v->line[0], sizeof v->line[0], "%s%s%s", word, word[0] && u->distance[0] ? ", " : "", u->distance);
     fmt(v->line[1], sizeof v->line[1], "%s", u->turn);
     fmt(v->line[2], sizeof v->line[2], "%s", u->artist);
     fmt(v->line[3], sizeof v->line[3], "%s", u->title);
@@ -144,16 +149,28 @@ static DWORD dim_thread(void *unused)
 {
   static view now, shown;
   static ui_state u;
+  static char told[300];                               /* the picture the log was told about last */
   void *dim = 0;
-  int kind = 0, before = -1, good = -1;
-  u32 at = 0, wait = 0;
+  int kind = 0, before = -1, good = -1, ours = 0, once_more = 0;
+  u32 at = 0, wait = 0, sent = 0;
   (void)unused;
   for (;; Sleep(200)) {
     if (news) take_cover();
     session_ui(&u);
     kind = wanted(&now, &u);
+    int o = sound_ours;
+    if (o != ours) { ours = o; if (o) again = 1; LOG("[dim] the sound is %s: the car shows %s", o ? "ours" : "another's", o ? "what we give" : "that one"); }
     if (again) { again = 0; if (kind) memset(&shown, 1, 1); }      /* the car may have shown another's meanwhile */
-    if (same(&now, &shown) || GetTickCount() - at < wait) continue;
+    u32 since = GetTickCount() - at;
+    if (since < wait) continue;
+    if (same(&now, &shown)) {                          /* The car drops an update while it is busy with the last one, and says nothing: so the last one goes twice. */
+      if (!once_more || since < 3000) continue;
+      once_more = 0;
+    } else {
+      once_more = 1;
+      /* only the distance is new: not so often, as the car sends the picture to the display again each time */
+      if (kind == 1 && before == 1 && good == 1 && since < 2000 && str_eq(now.picture, shown.picture) && str_eq(now.line[1], shown.line[1]) && str_eq(now.line[3], shown.line[3])) continue;
+    }
     if (!dim && !(dim = reach())) return 0;
     text t[5];
     for (int i = 0; i < 4; i++) t[i] = text_of(now.line[i]);
@@ -161,8 +178,10 @@ static DWORD dim_thread(void *unused)
     int ok = tell(dim, &t[0], &t[1], &t[2], &t[3], &t[4]) & 0xFF;
     at = GetTickCount(); wait = ok ? 700 : 5000;
     if (ok) memcpy(&shown, &now, sizeof now);
-    if (kind != before || ok != good) LOG("[dim] %s, %s picture: %s", kind == 1 ? "the next turn" : kind ? "the song" : "nothing", now.picture[0] ? "with a" : "no", ok ? "taken" : "refused");
+    sent++;
+    if (kind != before || ok != good || !str_eq(now.picture, told)) LOG("[dim] %u: %s, sign %d, %s picture: %s", sent, kind == 1 ? "the next turn" : kind ? "the song" : "nothing", kind == 1 ? u.sign : 0, now.picture[0] ? "with a" : "no", ok ? "taken" : "refused");
     before = kind; good = ok;
+    memcpy(told, now.picture, sizeof told);
   }
   return 0;
 }
