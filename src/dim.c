@@ -154,7 +154,8 @@ static int same(const view *a, const view *b)
   return str_eq(a->picture, b->picture);
 }
 
-static text text_of(const char *s) { text t = { s, 0 }; while (s[t.n]) t.n++; return t; }
+/* The 0 at the end counts: the car copies just so many bytes and then reads on to a 0. Without it "400 ft" was seen as "400 ftp" in a car. */
+static text text_of(const char *s) { text t = { s, 0 }; while (s[t.n]) t.n++; if (t.n) t.n++; return t; }
 
 static int (*tell)(const void *, const text *, const text *, const text *, const text *, const text *);
 static void *reach(void)                               /* only when there is something to show: with the switch off, nothing here is touched */

@@ -567,7 +567,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?RequestSetNowPlayingInfo@QVICIFBuiltInDIM"):
         assert Dim.ready and arg(0) == 0x7000F100, "not begun"
         s = []
-        for i in range(1, 6): t = arg(i); assert u32(t), "the unit refuses an address of 0"; b = bytes(uc.mem_read(u32(t), u32(t + 4) + 1)); assert b.find(0) == u32(t + 4), b; s.append(b[:-1].decode())
+        for i in range(1, 6): t = arg(i); assert u32(t), "the unit refuses an address of 0"; n = u32(t + 4); b = bytes(uc.mem_read(u32(t), n or 1)); assert b.find(0) == len(b) - 1, "the car copies %d bytes and reads on to a 0: %r" % (n, b); s.append(b[:-1].decode())
         r = int(Dim.takes); Dim.asked.append(now)
         if r: Dim.shown.append((now, s[:4], s[4], open(real(s[4]), "rb").read() if s[4] else b""))
     elif n == "??0QImage@@QAA@XZ": Dim.image = None; w32(arg(0), 0x51, 0x52, 0x53); r = arg(0)
