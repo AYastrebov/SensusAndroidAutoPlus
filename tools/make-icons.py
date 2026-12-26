@@ -6,7 +6,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIZES = {"app_pane": (84, 56), "icon": (84, 56), "mini": (80, 54), "tile_icon": (176, 120)}      # canvas, drawing: 68 %, as Homebrew's
-NIGHT, DAY, ON = (228, 225, 238), (27, 27, 36), (234, 232, 255)                                   # Prodigy's on-surface, and on-primary-container
+INK, ON = (227, 227, 227), (234, 232, 255)                                                      # of the signs on the pages, and of those in a coloured field
 SIGNS = ["straight:eb95", "left:eba6", "right:ebab", "slight-left:eba4", "slight-right:eb9a", "sharp-left:eba7", "sharp-right:ebaa", "u-left:eba1", "u-right:eba2",
          "fork-left:eba0", "fork-right:ebac", "merge:eb98", "round-left:eb99", "round-right:eba3", "ferry:e532", "there:f06e"]      # the order of aa_sign, from 1
 PLAIN = ["home:e88a", "android:e859", "settings:e8b8", "log:ef42", "previous:e045", "play:e037", "pause:e034", "next:e044", "full:e5d0"]
@@ -61,8 +61,8 @@ def main(prodigy):
         im.save(os.path.join(HERE, "assets", "turn%d.png" % (i + 1)), optimize=True)
     for s in PLAIN:
         name, code = s.split(":")
-        sign(code, NIGHT, 56, name + "-night"); sign(code, DAY, 56, name + "-day")
-        if name == "android": sign(code, ON, 96, name + "-on")
+        if name != "android": sign(code, INK, 56, name)
+        else: sign(code, ON, 96, name + "-on")
 
 
 main(sys.argv[1])

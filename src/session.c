@@ -28,7 +28,6 @@ void session_ui(ui_state *u)
   lock_in(&ui_lk);
   ui.stock_app = car_stock_app;
   ui.stick = log_stick;
-  ui.dark = at_night;
   memcpy(u, &ui, sizeof ui);
   lock_out(&ui_lk);
 }

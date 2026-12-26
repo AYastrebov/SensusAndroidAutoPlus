@@ -101,7 +101,7 @@ public:
 
   AutoShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
     : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), asked(false), frames(0), blank(0), beat(0), beats(0), seen(0),
-      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), pages(0), top(0), smaller(false), last(), said() { said.dark = -1; }
+      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), pages(0), top(0), smaller(false), last(), said() { }
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
   void *qt_metacast(const char *name) override { return name && same(name, "AutoShell") ? this : QObject::qt_metacast(name); }
@@ -322,7 +322,6 @@ private:
     if (u.guiding != said.guiding) set("guiding", u.guiding);
     if (u.playing != said.playing) set("playing", u.playing);
     if (u.identity != said.identity) set("identity", u.identity);
-    if (u.dark != said.dark) set("dark", u.dark);
     if (told_size != g_set.resolution) showSettings();
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);

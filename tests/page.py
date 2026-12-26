@@ -26,7 +26,7 @@ QML = {f: open(os.path.join(HERE, "qml", f), encoding="utf-8").read() for f in s
 text = re.sub(r"//.*", "", "\n".join(QML.values()))
 own = {f[:-4] for f in QML}
 used = set(re.findall(r"(?:^|[;{(\s])([A-Z]\w+)(?: on \w+)? \{", text))
-check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation"} | own, used)
+check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation", "Behavior"} | own, used)
 check("one import, version 2.0", set(re.findall(r"^import .*", text, re.M)) == {"import QtQuick 2.0"})
 LACKING = re.compile(r"\bdrag\s*[.{]|\bDrag\b|\bDropArea\b|import QtQuick 2\.[1-9]|import Qt(?!Quick 2\.0)|\bCanvas\b|\bmipmap\b"
                      r"|\b(left|right|top|bottom)?[pP]adding:|=>|`|\blet\s+\w+\s*=|\bconst\s+\w"
@@ -39,7 +39,7 @@ cpp = open(os.path.join(HERE, "src", "shell.cpp"), encoding="utf-8").read()
 set_by_program = set(re.findall(r'\bset\("(\w+)"', cpp))
 declared = set(re.findall(r"^    property \w+ (\w+)", QML["main.qml"], re.M))
 check("the page has every property the program sets", set_by_program <= declared, set_by_program - declared)
-pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {"%s-%s.png" % (n, d) for n in ("home", "settings", "log", "previous", "next", "play", "pause", "full") for d in ("night", "day")} | {"sign%d.png" % i for i in range(1, 17)}
+pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {n + ".png" for n in ("home", "settings", "log", "previous", "next", "play", "pause", "full")} | {"sign%d.png" % i for i in range(1, 17)}
 check("every picture is there", pics <= set(os.listdir(os.path.join(HERE, "qml", "icons"))), pics - set(os.listdir(os.path.join(HERE, "qml", "icons"))))
 
 app = QGuiApplication([])
@@ -74,7 +74,7 @@ def shot(name):
 FULL = dict(safeX=10, safeY=56, safeWidth=748, safeHeight=856, freeY=56, layoutState=4, viewX=10, viewY=56, viewWidth=748, viewHeight=856)
 SMALL = dict(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3, viewX=209, viewY=499, viewWidth=346, viewHeight=397)
 lines = "\n".join("[aa] stage: TLS handshake, line %d of the log with some words in it that make it long enough to wrap around" % i for i in range(24))
-put(version="0.1.0", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot.", lines=lines, dark=1, identity=3, **FULL)
+put(version="0.1.0", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot.", lines=lines, identity=3, **FULL)
 shot("0-no-certificate")
 put(identity=2, stick=1); shot("0-bad-certificate")
 put(identity=1, stockApp=1); shot("1-waiting")
@@ -101,11 +101,12 @@ check("the bar opens the settings", leaf(1) == 1); shot("2-settings")
 from PySide6.QtCore import QObject  # noqa: E402
 rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("all of them are above the bar", low <= 56 + 856 - 100, low)
 
-for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Night", (6, 2)), ("Cable only", (8, 0)), ("Off", (7, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2)), ("On", (7, 1))):
+for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Dark", (6, 2)), ("Cable only", (8, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2))):
     commands.clear(); at = find(label)
     if at: tap(*at)
     check("the button \"%s\"" % label, commands == [want], (at, commands))
-put(dark=0); shot("2-settings-day"); put(dark=1)
+commands.clear(); f = root.findChild(QObject, "flip7"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); put(mic=0); tap(int(c.x()), int(c.y())); shot("2-settings-off"); put(mic=1)
+check("the microphone's switch: off, and on again", commands == [(7, 0), (7, 1)], commands)
 check("and the log", leaf(2) == 2); shot("3-log")
 check("and home", leaf(0) == 0)
 commands.clear(); at = find("Try again"); tap(*at) if at else 0; check("the button \"Try again\"", commands == [(1, 0)], commands)
@@ -115,7 +116,6 @@ put(detail="The phone does not answer. In its Android Auto settings, menu: Stop 
 put(stage=6, head="Android Auto", detail="", phone="A phone", guiding=1, sign=2, distance="350 m", turn="Turn left onto a street with quite a long name in the old town", songTitle="A song with a long name that does not fit", songArtist="Somebody", playing=1); shot("6-left")
 commands.clear(); at = find("Back to Android Auto"); tap(*at) if at else 0; check("back to Android Auto", commands == [(2, 0)], commands)
 commands.clear(); tap(10 + 748 - 24 - 16 - 126, 56 + 856 - 116 - 62); tap(10 + 748 - 24 - 16 - 42, 56 + 856 - 116 - 62); check("pause and next", commands == [(10, 85), (10, 87)], commands)
-put(dark=0); shot("6-left-day"); put(dark=1)
 put(videoBad=2); shot("7-left-alone"); commands.clear(); at = find("Try anyway"); tap(*at) if at else 0; check("the decoder all the same", commands == [(9, 0)], commands); put(videoBad=0)
 put(projecting=1); im = shot("4-projecting")
 check("black under the picture, see-through outside", im.pixelColor(384, 500) == QColor("black") and im.pixelColor(384, 1000) == QColor("#304050"), im.pixelColor(384, 1000).name())

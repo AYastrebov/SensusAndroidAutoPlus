@@ -1,4 +1,4 @@
-// AAProdigy - the pages around the phone's picture, and the fingers on it, in the look of OpenAuto Prodigy. The program draws the
+// AAProdigy - the pages around the phone's picture, and the fingers on it, always dark, in Material Design 3 with the colours of SPAppstore. The program draws the
 // picture itself, over everything here (src/screen.c), and sets the properties below from what it knows (src/shell.cpp).
 import QtQuick 2.0
 
@@ -27,7 +27,6 @@ Item {
     property int stick: 0
     property int identity: 0                       // 1: the certificate is good, 2: it cannot be used, 3: there is none, 0: not looked yet
     property bool lacking: identity > 1
-    property int dark: 1                           // the car's own colours
     property int guiding: 0
     property int sign: 0
     property int playing: 0
@@ -43,7 +42,7 @@ Item {
     property int resolution: 720
     property int fps: 30
     property int size: 100
-    property int night0: 0
+    property int night0: 0                         // the colours of Android Auto itself, not of these pages
     property int mic: 1
     property int wireless: 1
     property int display: 2
@@ -65,15 +64,20 @@ Item {
     onConnectedChanged: { if (!connected) got = 0; }
     onShowingChanged: { if (showing) leaf = 0; }
 
-    // ---- the colours of Prodigy's own theme ----
-    property bool night: night0 === 0 ? dark === 1 : night0 === 2
-    property color back: night ? "#12131c" : "#fcf8ff"
-    property color card: night ? "#1f1f28" : "#efecfa"
-    property color highest: night ? "#34343e" : "#dcd9ea"
-    property color ink: night ? "#e4e1ee" : "#1b1b24"
-    property color soft: night ? "#c6c4d9" : "#464556"
-    property color primary: night ? "#c1c1ff" : "#3531e0"
-    property color wrong: night ? "#ffb4ab" : "#ba1a1a"
+    // ---- the colours, by the role they play: Material Design 3, dark, as SPAppstore ----
+    property color back: "#131314"
+    property color card: "#1e1f20"
+    property color raised: "#2b2c2e"               // what can be pressed, and is not the main thing
+    property color line: "#444746"
+    property color ink: "#e3e3e3"
+    property color soft: "#c4c7c5"
+    property color primary: "#a8c7fa"              // the main thing to do
+    property color overPrimary: "#062e6f"
+    property color tonal: "#364050"
+    property color overTonal: "#d7e3f8"
+    property color chosen: "#004a77"               // the one that is used, and signs
+    property color overChosen: "#c2e7ff"
+    property color wrong: "#f2b8b5"
 
     Rectangle {                                    // everything outside of the app's place stays see-through
         x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
@@ -134,25 +138,20 @@ Item {
             visible: !(tile.live && plane.guiding === 1)
             width: parent.width - 108; spacing: 10
             y: ((tile.song ? parent.height - 130 : parent.height) - height) / 2
-            Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: 40; font.bold: true; color: plane.ink; textFormat: Text.PlainText
+            Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: 40; color: plane.ink; textFormat: Text.PlainText
                    text: tile.live ? "Android Auto" : plane.lacking ? "One thing is missing" : plane.head }
             Text { width: parent.width; visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight; font.pixelSize: 26; color: plane.soft; textFormat: Text.PlainText
                    text: tile.live ? "Tap to open it" + (plane.phone !== "" ? ". " + plane.phone : "") : plane.lacking ? "Tap to see what" : plane.detail }
         }
         Song { visible: tile.song; anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                height: 110 }
-        Rectangle {                                // the only way to the settings while the phone's picture fills the full screen
-            objectName: "gear"
-            anchors { right: parent.right; top: parent.top }
-            width: 92; height: 92; radius: 46; color: gear.pressed ? plane.primary : plane.highest
-            Image { anchors.centerIn: parent; width: 48; height: 48; source: "icons/settings" + (plane.night ? "-night.png" : "-day.png") }
-            MouseArea { id: gear; anchors.fill: parent; onClicked: plane.openSettings() }
-        }
+        Knob { objectName: "gear"; strong: true; width: 92; height: 92; sign: "settings"; anchors { right: parent.right; top: parent.top } onHit: plane.openSettings() }
     }
 
     // ---- in full screen, as long as there is no picture ----
     Item {
         id: page
+        property int touched: -1                   // of the bar below
         visible: plane.full && !plane.showing
         x: plane.safeX + 24; y: plane.safeY + 20; width: plane.safeWidth - 48; height: plane.safeHeight - 20 - 116
 
@@ -165,7 +164,7 @@ Item {
                 width: parent.width; height: plane.lacking ? parent.height : 416
                 Rectangle {
                     id: badge
-                    x: 28; y: 28; width: 112; height: 112; radius: 24; color: "#5050f8"
+                    x: 28; y: 28; width: 112; height: 112; radius: 28; color: plane.chosen
                     Image { anchors.centerIn: parent; width: 88; height: 88; source: "icons/android-on.png" }
                 }
                 Column {
@@ -175,7 +174,7 @@ Item {
                         width: parent.width; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; textFormat: Text.PlainText
                         text: plane.identity === 3 ? "No certificate could be loaded" : plane.identity === 2 ? "Your certificate cannot be used"
                             : plane.videoBad ? "Connected, but there is no picture" : plane.stage === 6 && plane.projecting === 0 ? "Android Auto is connected" : plane.head
-                        color: plane.stage === 8 || plane.lacking || plane.videoBad ? plane.wrong : plane.ink; font.pixelSize: 36; font.bold: true
+                        color: plane.stage === 8 || plane.lacking || plane.videoBad ? plane.wrong : plane.ink; font.pixelSize: 36
                     }
                 }
                 Text {
@@ -196,7 +195,7 @@ Item {
                                 id: bar
                                 width: parent.width; height: 6; radius: 3
                                 property bool here: index === parent.reached && plane.connected > 0 && plane.stage < 7
-                                color: index < parent.reached || (index === 0 && plane.connected) ? "#5050f8" : here ? plane.primary : plane.highest
+                                color: index < parent.reached || (index === 0 && plane.connected) || here ? plane.primary : plane.line
                                 SequentialAnimation on opacity {
                                     running: bar.here && page.visible; loops: Animation.Infinite
                                     onRunningChanged: { if (!running) bar.opacity = 1; }
@@ -256,25 +255,25 @@ Item {
             width: parent.width; spacing: 6
             Item {
                 width: parent.width; height: 56
-                Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 36; font.bold: true }
+                Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
                 Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 56; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
             }
             Choice { width: parent.width; name: "Connect by"; values: [0, 1]; texts: ["Cable only", "Cable or Wi-Fi"]; now: plane.wireless; what: 8 }
             Choice { width: parent.width; name: "Picture"; hint: "Lower is lighter"; values: [480, 720, 1080]; texts: ["480p", "720p", "1080p"]; now: plane.resolution; what: 3 }
             Choice { width: parent.width; name: "Per second"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; what: 4 }
             Choice { width: parent.width; name: "Size"; values: [80, 100, 125]; texts: ["Small", "Normal", "Large"]; now: plane.size; what: 5 }
-            Choice { width: parent.width; name: "Colours"; values: [0, 1, 2]; texts: ["As the car", "Day", "Night"]; now: plane.night0; what: 6 }
-            Choice { width: parent.width; name: "Microphone"; values: [0, 1]; texts: ["Off", "On"]; now: plane.mic; what: 7 }
+            Choice { width: parent.width; name: "Colours"; hint: "Of Android Auto itself"; values: [0, 1, 2]; texts: ["As the car", "Light", "Dark"]; now: plane.night0; what: 6 }
+            Choice { width: parent.width; name: "Microphone"; flip: true; now: plane.mic; what: 7 }
             Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
             Choice { width: parent.width; name: "Map on it"; hint: "Replaces the cover"; values: [0, 1, 2]; texts: ["Off", "No route", "Always"]; now: plane.map; what: 12 }
-            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "The driver display changes at once, the rest and the map with the next connection: Home, then Try again." }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours and the driver display change at once, the rest and the map with the next connection: Home, then Try again." }
         }
 
         // -- the last lines of the log --
         Item {
             visible: plane.leaf === 2
             anchors.fill: parent
-            Text { id: logs; text: "Log"; color: plane.ink; font.pixelSize: 36; font.bold: true }
+            Text { id: logs; text: "Log"; color: plane.ink; font.pixelSize: 38 }
             Text { anchors { right: parent.right; baseline: logs.baseline }
                    text: "Android Auto+ " + plane.version + (plane.stick ? ", logs on the USB stick" : ""); color: plane.soft; font.pixelSize: 22 }
             Card {
@@ -297,9 +296,10 @@ Item {
                 model: ["home", "settings", "log"]
                 Item {
                     width: plane.safeWidth / 3; height: 100
-                    Rectangle { anchors.centerIn: parent; width: 132; height: 72; radius: 36; color: plane.leaf === index ? plane.highest : "transparent" }
-                    Image { anchors.centerIn: parent; width: 48; height: 48; source: "icons/" + modelData + (plane.night ? "-night.png" : "-day.png") }
-                    MouseArea { anchors.fill: parent; onClicked: { plane.leaf = index; if (index === 0 && plane.stage !== 6 && plane.pages) plane.command(13, 0); } }
+                    Rectangle { x: (parent.width - width) / 2; y: 9; width: 116; height: 52; radius: 26; color: plane.leaf === index ? plane.chosen : page.touched === index ? plane.raised : "transparent" }
+                    Image { x: (parent.width - width) / 2; y: 15; width: 40; height: 40; smooth: true; source: "icons/" + modelData + ".png" }
+                    Text { y: 65; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: ["Home", "Settings", "Log"][index]; font.pixelSize: 20; font.bold: plane.leaf === index; color: plane.leaf === index ? plane.ink : plane.soft }
+                    MouseArea { anchors.fill: parent; onPressed: page.touched = index; onReleased: page.touched = -1; onCanceled: page.touched = -1; onClicked: { plane.leaf = index; if (index === 0 && plane.stage !== 6 && plane.pages) plane.command(13, 0); } }
                 }
             }
         }
