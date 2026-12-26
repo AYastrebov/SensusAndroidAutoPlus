@@ -2,7 +2,8 @@
  *
  * Android Auto on the phone can wait for a head unit: "Start head unit server" in its developer menu, port 5277. The protocol is the
  * same as on the cable, and the head unit speaks first there too. The car joins the phone's hotspot, so the phone is the network's
- * gateway; for any other network the phone's address can be given in settings.txt (phone_address).
+ * gateway; a connectivity module between the two hides the phone, and then the unit finds it two hops out. For any other network the
+ * phone's address can be given in settings.txt (phone_address).
  *
  * The start that a phone does by itself needs a service of its own in the car's Bluetooth. This unit registers its Bluetooth services
  * in one go for the whole car, so that is left alone. */
@@ -13,6 +14,7 @@
 #define NONE 0xFFFFFFFFu
 typedef struct { u32 count, s[64]; } set;
 typedef struct { WORD family, port; u32 ip; u32 zero[2]; } address;
+typedef struct { u8 ttl, tos, flags, len; u8 *opts; } ip_opt;    /* IP_OPTION_INFORMATION for IcmpSendEcho; only the ttl is set */
 static struct {
   int tried, ok;
   int (*startup)(WORD, void *), (*error)(void);
@@ -20,8 +22,12 @@ static struct {
   int (*connect)(u32, const void *, int), (*send)(u32, const void *, int, int), (*recv)(u32, void *, int, int), (*close)(u32);
   int (*select)(int, set *, set *, set *, const long *), (*ioctl)(u32, long, u32 *), (*option)(u32, int, int, const void *, int), (*get_option)(u32, int, int, void *, int *);
   DWORD (*adapters)(void *, DWORD *);
+  HANDLE (*icmp_open)(void);
+  DWORD (*icmp_echo)(HANDLE, u32, void *, WORD, void *, void *, DWORD, DWORD);
+  int (*icmp_close)(HANDLE);
 } n;
 static volatile u32 sock = NONE;
+static u32 disc_ip;                                    /* the phone found two hops out, kept for the session; net_close clears it */
 
 static void load(void)
 {
@@ -33,6 +39,7 @@ static void load(void)
   n.send = dll_function(w, "send"); n.recv = dll_function(w, "recv"); n.close = dll_function(w, "closesocket"); n.select = dll_function(w, "select");
   n.ioctl = dll_function(w, "ioctlsocket"); n.option = dll_function(w, "setsockopt"); n.get_option = dll_function(w, "getsockopt");
   n.adapters = dll_function(i, "GetAdaptersInfo");
+  n.icmp_open = dll_function(i, "IcmpCreateFile"); n.icmp_echo = dll_function(i, "IcmpSendEcho"); n.icmp_close = dll_function(i, "IcmpCloseHandle");
   if (!n.startup || !n.error || !n.socket || !n.connect || !n.send || !n.recv || !n.close || !n.select || !n.ioctl || !n.option || !n.get_option) return;
   int e = n.startup(0x0202, data);
   LOG("[net] the network is ready: %d (0 is good)", e);
@@ -138,20 +145,72 @@ static u32 open_to(u32 ip, int *why)
   return s;
 }
 
+static int is_internal(u32 ip) { return (ip & 0xFFFF) == 0x12C6; }   /* 198.18.x.x in the network's order: the module's own bus */
+
+/* When a connectivity module hides the phone, the unit's one gateway is the module and the phone's address is not to be seen. But the
+ * phone is the unit's second hop to the internet: an echo whose time-to-live is two is dropped at the phone, which names itself in the
+ * answer that comes back. One echo out, no address in the log. Returns 1 and the phone's address (in the network's order, ready for a
+ * socket) when a hop past the module answers. */
+static int discover_phone(u32 *out)
+{
+  static u8 request[32], answer[512];
+  ip_opt opt = { 2, 0, 0, 0, 0 };                      /* time-to-live 2 */
+  HANDLE h;
+  int found = 0;
+  if (!n.icmp_open || !n.icmp_echo || !n.icmp_close) return 0;
+  h = n.icmp_open();
+  if (!h || h == (HANDLE)NONE) return 0;
+  if (n.icmp_echo(h, 0x08080808u, request, sizeof request, &opt, answer, sizeof answer, 1500) >= 1) {
+    u32 a = *(const u32 *)(const void *)answer;        /* ICMP_ECHO_REPLY.Address: the hop that dropped the echo */
+    if (a && !is_internal(a)) { *out = a; found = 1; }
+  }
+  n.icmp_close(h);
+  return found;
+}
+
+static int add_ip(u32 *ip, int count, int room, u32 c) /* append c if there is room and it is not there yet; the new count */
+{
+  if (!c || count >= room) return count;
+  for (int i = 0; i < count; i++) if (ip[i] == c) return count;
+  ip[count++] = c;
+  return count;
+}
+
+/* A phone that makes its own hotspot answers at the network's gateway, which GetAdaptersInfo gives when the unit is on that network
+ * itself. When a connectivity module sits between the two (this car: the unit's one gateway is the module at 198.18.32.1, and the
+ * phone's hotspot is on the far side of it), the phone is found two hops out (discover_phone above); failing that, its usual gateway
+ * address is worth trying on its own. Android's hotspot hands out 192.168.43.1 and steps the third number up when that network is
+ * taken; other phones want phone_address in the settings. */
+static const char *const known_phone[] = { "192.168.43.1", "192.168.44.1", "192.168.45.1" };
+
 /* looks for a phone that waits; 1: connected. Otherwise `text` says how it stands, "" with no network at all */
 int net_find(char *text, int cap)
 {
-  u32 ip[6];
-  int count = 0, e;
+  u32 ip[12];
+  int count = 0, e, room = (int)(sizeof ip / sizeof *ip);
   static u32 told_ip; static int told_e;
   text[0] = 0;
   load();
   if (!n.ok) return 0;
   if (g_set.phone_address[0]) {
-    if (parse(g_set.phone_address, ip)) count = 1;
+    u32 a;
+    if (parse(g_set.phone_address, &a)) count = add_ip(ip, count, room, a);
     else { fmt(text, cap, "phone_address in the settings is not an address."); return 0; }
   }
-  count += gateways(ip + count, 6 - count);
+  u32 gate[6];
+  int gw = gateways(gate, (int)(sizeof gate / sizeof *gate));
+  int internal = 0;
+  for (int i = 0; i < gw; i++) if (is_internal(gate[i])) internal = 1;
+  if (internal && !g_set.phone_address[0]) {           /* a module hides the phone: find it two hops out, once a session, and try it first */
+    if (!disc_ip && discover_phone(&disc_ip)) LOG("[net] the phone sits past the module; found it two hops out");
+    count = add_ip(ip, count, room, disc_ip);
+  }
+  for (int i = 0; i < gw; i++) count = add_ip(ip, count, room, gate[i]);   /* the module itself, or a phone that is the gateway */
+  if (gw > 0) {                                        /* on a network: the known hotspot gateways as a last resort, none twice.
+                                                          With no network at all, leave count as it is, so the caller still tells cable from hotspot. */
+    int nk = (int)(sizeof known_phone / sizeof *known_phone);
+    for (int k = 0; k < nk; k++) { u32 c; if (parse(known_phone[k], &c)) count = add_ip(ip, count, room, c); }
+  }
   for (int i = 0; i < count; i++) {
     u32 s = open_to(ip[i], &e);
     if (s != NONE) {
@@ -191,4 +250,4 @@ int net_write(const u8 *p, int len)                    /* bytes taken, -1 it is 
   LOG("[net] sending failed, error %d", e);
   return -1;
 }
-void net_close(void) { u32 s = sock; sock = NONE; if (s != NONE) n.close(s); }
+void net_close(void) { u32 s = sock; sock = NONE; disc_ip = 0; if (s != NONE) n.close(s); }

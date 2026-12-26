@@ -233,6 +233,8 @@ class Usb:                                             # aoap.dll and the bus, a
 class Air:                                             # the Wi-Fi network: what the phone's address answers
     gateway, server, phone, open, tried, blocked, silent = "", False, None, False, 0, False, False
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
+    server_ip = ""                                     # the address that answers when it is not the gateway (a module in between)
+    hop2 = ""                                          # what a time-to-live-2 echo finds (the phone behind the module); "" = no reply
 
 
 class Decoder:
@@ -501,6 +503,12 @@ def on_call(_uc, at, _size, _):
         Usb.resets += 1; r = 1; bus_reset()
     # the network
     elif n in ("WSAStartup", "ioctlsocket", "setsockopt"): pass
+    elif n == "IcmpCreateFile": r = 0xA00
+    elif n == "IcmpSendEcho":                            # a time-to-live-limited echo: the hop that drops it names itself in the reply
+        ttl = uc.mem_read(arg(4), 1)[0]                  # IP_OPTION_INFORMATION.Ttl
+        hop = Air.gateway if ttl == 1 else Air.hop2 if ttl == 2 else ""
+        if hop: uc.mem_write(arg(5), bytes(int(x) for x in hop.split("."))); w32(arg(5) + 4, 11013); r = 1   # ICMP_ECHO_REPLY: Address, then IP_TTL_EXPIRED_TRANSIT
+    elif n == "IcmpCloseHandle": r = 1
     elif n == "WSAGetLastError": r = Air.error
     elif n == "socket": r = 0x900
     elif n == "closesocket": Air.open = False
@@ -510,7 +518,7 @@ def on_call(_uc, at, _size, _):
             uc.mem_write(at_ + 0x10C, b"WLAN1"); uc.mem_write(at_ + 0x1B0, ip.encode()); uc.mem_write(at_ + 0x1D8, gw.encode()); w32(at_ + 0x1A0, 71)
     elif n == "connect":
         fam, port, *ip = struct.unpack(">HH4B", uc.mem_read(arg(1), 8)); Air.tried += 1; assert fam == 0x200 and port == 5277
-        Air.ok = ".".join(map(str, ip)) == Air.gateway and Air.server
+        Air.ok = ".".join(map(str, ip)) == (Air.server_ip or Air.gateway) and Air.server
         need = Air.wants is None or Air.registered == Air.wants
         Air.ok = Air.ok and need and Air.rule and not Air.blocked
         r = 0xFFFFFFFF; Air.error = 10035 if need and Air.rule and not Air.blocked else 10013
@@ -1187,7 +1195,13 @@ def story_7():
     Air.silent = False; Air.open = False; emit("command(int,int)", 1, 0); ok = until(lambda: Air.open, 8000); check("after that it goes on", ok and session(Air.phone))
     Air.open = Air.server = False; advance(5000); p = new_phone(); plug(p); check("a cable goes first when there is one", until(lambda: Usb.connected) and session(p))
     unplug(); Air.blocked = True; advance(9000); check("a firewall is named", "firewall" in the_log() and Air.urls[:2] == ["https://192.168.43.1:443/", "http://192.168.43.1:5277/"], Air.urls)
-    check("no address in the log", "192.168" not in the_log() and "WLAN1" not in the_log())
+    Air.blocked = False; Air.open = Air.server = False; Air.urls = []
+    Air.gateway, Air.server_ip, Air.hop2, Air.server = "198.18.32.1", "10.60.134.80", "10.60.134.80", True   # a module: its gateway is all the unit sees; the phone is two hops out, at an address no guess would find
+    check("a module hides the phone: the unit discovers it two hops out", until(lambda: Air.open, 9000) and session(Air.phone), the_log()[-800:])
+    Air.open = Air.server = False; advance(6000)                                      # the session ends; nothing reconnects in the gap
+    Air.server_ip, Air.hop2, Air.server = "192.168.43.1", "", True                    # next time the trace finds nothing, but a known hotspot gateway still reaches it
+    check("and if the trace finds nothing, a known hotspot gateway still reaches it", until(lambda: Air.open, 9000) and session(Air.phone))
+    check("no address in the log", "192.168" not in the_log() and "198.18" not in the_log() and "10.60" not in the_log() and "WLAN1" not in the_log())
 
 
 def story_8():
