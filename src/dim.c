@@ -1,5 +1,5 @@
-/* dim.c - the driver display: what plays, with its cover, and while the phone guides the next turn in its place. When no route runs,
- * and only if the user has switched it on, the phone's small map (src/map.c) is there instead of the cover, as a still now and then.
+/* dim.c - the driver display: what plays, with its cover, and while the phone guides the next turn in its place. Only if the user has switched it on,
+ * the phone's small map (src/map.c) is there instead of the cover and of the turn's sign, as a still now and then; the turn stays in words.
  * QVICIFBuiltInDIM of QtVictoriaIF.dll takes four lines and the path of a picture; the car shows them while this app has the sound.
  * On an 8-inch driver display the car always leaves the picture out (SoundArea.csc, DimSize 1), so the turn is in the first line in words too.
  * Its DIMManager.exe reads the picture itself (PNG, JPEG or BMP, 8 to 153599 bytes) and scales it. An IHU 3.0 takes the lines only. */
@@ -128,6 +128,7 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
   wchar_t w[320];
   memset(v, 0, sizeof *v);
   if (!g_set.display || u->stage != AA_RUNNING) return 0;
+  int map = g_set.map && map_file[0];
   if (g_set.display == 2 && u->guiding) {
     const char *word = words[u->sign > 0 && u->sign < AA_SIGNS ? u->sign : 0];
     fmt(v->line[0], sizeof v->line[0], "%s%s%s", word, word[0] && u->distance[0] ? ", " : "", u->distance);
@@ -135,10 +136,9 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
     fmt(v->line[2], sizeof v->line[2], "%s", u->artist);
     fmt(v->line[3], sizeof v->line[3], "%s", u->title);
     wsprintfW(w, L"%sturn%d.png", g_app, u->sign > 0 && u->sign < AA_SIGNS ? u->sign : AA_SIGN_STRAIGHT);
-    narrow(v->picture, sizeof v->picture, w);
+    if (map) memcpy(v->picture, map_file, sizeof map_file); else narrow(v->picture, sizeof v->picture, w);      /* the words tell the turn, the picture is the map's */
     return 1;
   }
-  int map = g_set.map && map_file[0];
   if (!map && !u->title[0] && !u->artist[0]) return 0;
   fmt(v->line[0], sizeof v->line[0], "Android Auto+");    /* in the order of the car's own Android Auto */
   fmt(v->line[1], sizeof v->line[1], "%s", u->artist);
@@ -176,7 +176,7 @@ static DWORD dim_thread(void *unused)
   static ui_state u;
   static char told[300];                               /* the picture the log was told about last */
   void *dim = 0;
-  int kind = 0, before = -1, good = -1, ours = 0, once_more = 0;
+  int kind = 0, before = -1, good = -1, ours = 0, once_more = 0, was_still = 0;
   u32 at = 0, wait = 0, sent = 0, map_at = 0, map_seen = 0;
   (void)unused;
   for (;; Sleep(200)) {
@@ -184,7 +184,7 @@ static DWORD dim_thread(void *unused)
     session_ui(&u);
     if (map_shown()) map_seen = GetTickCount();
     if (!g_set.map || u.stage != AA_RUNNING || (map_file[0] && GetTickCount() - map_seen > 3000)) { map_file[0] = 0; map_at = 0; }      /* a stream that begins anew has none for a moment */
-    else if (map_shown() && !(g_set.display == 2 && u.guiding) && (!map_at || GetTickCount() - map_at >= (sound_ours ? MAP_EVERY : 4 * MAP_EVERY))) { map_at = GetTickCount() | 1; take_map(); }
+    else if (map_shown() && (!map_at || GetTickCount() - map_at >= (sound_ours ? MAP_EVERY : 4 * MAP_EVERY))) { map_at = GetTickCount() | 1; take_map(); }
     kind = wanted(&now, &u);
     int o = sound_ours;
     if (o != ours) { ours = o; if (o) again = 1; LOG("[dim] the sound is %s: the car shows %s", o ? "ours" : "another's", o ? "what we give" : "that one"); }
@@ -207,8 +207,9 @@ static DWORD dim_thread(void *unused)
     at = GetTickCount(); wait = ok ? 700 : 5000;
     if (ok) memcpy(&shown, &now, sizeof now);
     sent++;
-    if (kind != before || ok != good || (kind != 3 && !str_eq(now.picture, told)) || (kind == 3 && sent % 100 == 0)) LOG("[dim] %u: %s, sign %d, %s picture: %s", sent, kind == 1 ? "the next turn" : kind == 3 ? "the map" : kind ? "the song" : "nothing", kind == 1 ? u.sign : 0, now.picture[0] ? "with a" : "no", ok ? "taken" : "refused");
-    before = kind; good = ok;
+    int still = map_file[0] && str_eq(now.picture, map_file);        /* a new one every few seconds: not each is told */
+    if (kind != before || ok != good || still != was_still || (!still && !str_eq(now.picture, told)) || (still && sent % 100 == 0)) LOG("[dim] %u: %s, sign %d, %s picture: %s", sent, kind == 1 ? "the next turn" : kind == 3 ? "the map" : kind ? "the song" : "nothing", kind == 1 ? u.sign : 0, still ? "the map as its" : now.picture[0] ? "with a" : "no", ok ? "taken" : "refused");
+    before = kind; good = ok; was_still = still;
     memcpy(told, now.picture, sizeof told);
   }
   return 0;

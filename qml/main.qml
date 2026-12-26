@@ -43,7 +43,7 @@ Item {
     property int mic: 1
     property int wireless: 1
     property int display: 2
-    property int map: 0                            // a small map on the driver display when no route runs
+    property int map: 0                            // a small map on the driver display
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
@@ -250,7 +250,7 @@ Item {
             Choice { width: parent.width; name: "Colours"; values: [0, 1, 2]; texts: ["As the car", "Day", "Night"]; now: plane.night0; what: 6 }
             Choice { width: parent.width; name: "Microphone"; values: [0, 1]; texts: ["Off", "On"]; now: plane.mic; what: 7 }
             Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
-            Choice { width: parent.width; name: "Map on it"; hint: "When no route runs"; values: [0, 1]; texts: ["Off", "On"]; now: plane.map; what: 12 }
+            Choice { width: parent.width; name: "Map on it"; hint: "Replaces cover and sign"; values: [0, 1]; texts: ["Off", "On"]; now: plane.map; what: 12 }
             Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "The driver display changes at once, the rest and the map with the next connection: Home, then Try again." }
         }
 
