@@ -44,6 +44,14 @@ screen with the next connection after it is switched on. Its pictures are decode
 or fewer on a slow unit. Off, the phone is not told of it and nothing of it runs. If the phone draws nothing there, the cover or the sign stays. `map_dpi` in the settings file (120 to 480, usually 240)
 makes things on it larger or smaller. In the log: `[map]`.
 
+**The live map** (*Map on it: Live*, `driver_display_map = 3`): **a test that no car has run yet.** For the 12.3-inch driver display. The phone's second picture is drawn as a moving
+map, 640x480, on the plane that the unit's own navigation uses for that display (`src/plane.c`; how it is reached was read in the code of a 3.2). It is still decoded on the processor,
+which gets half of one core at most; how many pictures a second that gives on the unit is not known. Anything unexpected (another kind of display, another size, an OpenGL error) and the small still map is shown
+instead, when no route runs. If the app ends while the live map is starting, it is left alone until *Live* is chosen anew. What to know:
+- The navigation draws into the same place. With its own map live, the two may take turns. `[plane]` in the log says how many frames were not seen on the display.
+- The display probably shows that place only with the navigation chosen in the car's settings (My Car, Displays).
+- When the phone draws nothing, the live map is switched off or the phone is gone, the place is wiped, and the navigation's map is back when it draws next.
+
 ## The small view
 Made small, the app goes on showing Android Auto: the same picture, smaller, and it takes touches there too. The gear on its left opens the settings (*Open Android Auto* leads back), the button on
 its right makes it full screen. The picture is as high as what the car leaves free there. When the app is not on the screen at all, the phone stops sending pictures.
@@ -58,7 +66,7 @@ folder named `AAProdigy`; the app takes them over and they override the built-in
 
 ## Settings from a stick
 `AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
-720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `wireless` 0/1, `driver_display` 0/1/2, `phone_address` (if the phone is not
+720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `wireless` 0/1, `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (if the phone is not
 the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; it does not work with a unit that has none), `take_over` 0/1 (0: never switch the phone over ourselves), `guidance_over_radio` 0/1,
 `pictures_ahead` 1-10, `protocol` 1-7 (version 1.x), `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1
 

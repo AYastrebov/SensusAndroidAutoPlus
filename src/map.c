@@ -1,7 +1,8 @@
 /* map.c - the phone's second, small picture: the map that Android Auto draws for a driver display, as a still for src/dim.c.
  * It is decoded here with h264bsd, on the processor, so that the car's own decoder stays the big picture's alone. The phone sends
  * the next picture only after the last one has been acknowledged, and that is how it is held to two a second, or fewer on a slow
- * unit: a ninth of one core's time at most. With the switch off, none of this is started and the phone hears nothing of it. */
+ * unit: a ninth of one core's time at most. With the switch off, none of this is started and the phone hears nothing of it.
+ * Live (driver_display_map = 3, not tried in a car) it goes to plane.c instead, as fast as the phone draws and half of a core allows. */
 #include "unit.h"
 
 void *h264bsdAlloc(void);
@@ -24,6 +25,7 @@ static u8 bmp[MAP_BYTES];                              /* the newest picture */
 static int ready, fresh;
 static u8 settings_of[256];                            /* the stream's settings, for a decoder that starts anew */
 static u32 settings_n;
+static volatile int drawing;                           /* plane.c has the display */
 
 static void drop_all(void)                             /* with the lock */
 {
@@ -92,6 +94,31 @@ static int take(const u8 *y, u32 w, u32 h)
   return any;
 }
 
+/* before the phone draws, and if it draws no map, all is black */
+static int lit(const u8 *y, u32 w, u32 h)
+{
+  u32 n = 0, all = 0;
+  for (u32 r = 8; r < h; r += 16) for (u32 c = 8; c < w; c += 16) { all++; n += y[r * w + c] > 36; }
+  return n > all / 50;
+}
+
+/* 1: on the driver display, 0: there is nothing to draw, -1: not this way */
+static int live(const u8 *y, u32 w, u32 h)
+{
+  if (g_set.map != MAP_LIVE || !session_map_wide()) { if (drawing) { plane_close(); drawing = 0; } return -1; }
+  int any = lit(y, w, h), was = drawing;
+  drawing = any && plane_draw(y, (int)w, (int)h);
+  if (was && !any) plane_close();
+  if (drawing) { lock_in(&lk); ready = 0; lock_out(&lk); }      /* the cover stays beside it */
+  return drawing ? 1 : any ? -1 : 0;
+}
+
+void map_end(void)                                     /* the app closes: wipe the display, but do not hang on a driver that does not answer */
+{
+  map_start(0);
+  for (int i = 0; i < 100 && drawing; i++) Sleep(10);
+}
+
 int map_shown(void) { return ready; }
 int map_take(u8 *to)                                   /* 1: a new one */
 {
@@ -122,6 +149,7 @@ static DWORD map_thread(void *unused)
     if (seen != stream) {
       seen = stream;
       if (dec) { LOG("[map] ended after %u pictures, the slowest took %u ms", pictures, most); h264bsdShutdown(dec); h264bsdFree(dec); dec = 0; }
+      plane_close(); plane_forget(); drawing = 0;
       pictures = owed = most = 0; bad = off = 0; empty = -1; due = GetTickCount();
       continue;
     }
@@ -150,19 +178,22 @@ static DWORD map_thread(void *unused)
       u32 id, idr, holes;
       u8 *y, *newest = 0;
       while ((y = h264bsdNextOutputPicture(dec, &id, &idr, &holes)) != 0) newest = y;
-      int any = newest ? take(newest, h264bsdPicWidth(dec) * 16, h264bsdPicHeight(dec) * 16) : 0;
+      u32 decoded = GetTickCount() - t;
+      int any = newest ? live(newest, h264bsdPicWidth(dec) * 16, h264bsdPicHeight(dec) * 16) : 0;
+      if (any < 0) any = take(newest, h264bsdPicWidth(dec) * 16, h264bsdPicHeight(dec) * 16);
       if (any != empty) { empty = any; LOG("[map] %ux%u: %s", h264bsdPicWidth(dec) * 16, h264bsdPicHeight(dec) * 16, any > 0 ? "there is a map" : any ? "too small" : "nothing is drawn on it"); }
       t = GetTickCount() - t;
       if (t > most) most = t;
       if (pictures++ < 3 || pictures % 200 == 0) LOG("[map] picture %u took %u ms", pictures, t);
-      due = GetTickCount() + (t * 8 < PACE ? PACE : t * 8 > 3000 ? 3000 : t * 8);
+      if (drawing) due = GetTickCount() + decoded;      /* the wait for the display costs nothing */
+      else due = GetTickCount() + (t * 8 < PACE ? PACE : t * 8 > 3000 ? 3000 : t * 8);
       if (!wrong) bad = 0;
     }
     if (wrong && !off) {
       if (bad++ < 5) LOGE("[map] the decoder reports error %d", wrong);
       if (wrong == D_NO_MEMORY || bad > 20) {
         LOGE("[map] it is given up for this session");
-        off = 1; h264bsdShutdown(dec); h264bsdFree(dec); dec = 0;
+        off = 1; h264bsdShutdown(dec); h264bsdFree(dec); dec = 0; plane_close(); drawing = 0;
         lock_in(&lk); ready = 0; lock_out(&lk);
         session_map(0);
       } else if (GetTickCount() - again_at > 5000) { again_at = GetTickCount(); session_map_again(); }

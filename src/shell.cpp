@@ -174,7 +174,7 @@ public:
     case 8: g_set.wireless = v; break;
     case 9: video_dare(); return;
     case 11: g_set.display = v; break;
-    case 12: g_set.map = v; break;
+    case 12: g_set.map = v; if (v == MAP_LIVE) plane_dare(); break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
     default: return;

@@ -52,7 +52,8 @@ typedef struct {
   int right_hand_drive;
   int mic;                                             /* 1: offer the microphone */
   int hide_clock;
-  int map_dpi;                                         /* 0: no second picture for a driver display is offered. Else AA_MAP_W x AA_MAP_H, of which the square in the middle is used */
+  int map_dpi;                                         /* 0: no second picture for a driver display is offered. Else AA_MAP_W x AA_MAP_H, of which the middle is used */
+  int map_w;                                           /* how much of its width: AA_MAP_H for a square, AA_MAP_LIVE_W for the whole plane of a 12.3-inch display */
   char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */
   int protocol;                                        /* 1 to 7: version 1.x is asked for */
   char name[40], version[24];
@@ -61,6 +62,7 @@ typedef struct {
 
 #define AA_MAP_W 800
 #define AA_MAP_H 480
+#define AA_MAP_LIVE_W 640
 
 typedef struct { int id, x, y; } aa_point;
 enum { AA_DOWN = 0, AA_UP = 1, AA_MOVE = 2, AA_DOWN_MORE = 5, AA_UP_ONE = 6 };

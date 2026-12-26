@@ -53,7 +53,7 @@ class Host(C.Structure):
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -315,9 +315,14 @@ def main():
     p.message(0, 15, pb((1, 1))); talk(u, p, ms=500)
     check("the phone's goodbye is answered", p.last(0, 16) is not None and u.stage == ENDED)
 
+    # ---- the live map: wider, and one picture more may be on its way ----
+    p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240, map_w=640))); talk(u, p); v = unpb(one(p.services[11][1], 4)); ui = unpb(one(v, 11))
+    check("the live map: 640x480 in the middle", dict(v)[3] == 160 and dict(unpb(one(ui, 1)))[3] == dict(unpb(one(ui, 1)))[4] == 80 and dict(v)[1] == 1, v)
+    p.open_all(); talk(u, p); check("two pictures ahead", (2, 2) in p.last(11, 0x8003), p.last(11, 0x8003))
+
     # ---- the small map ----
     MAP = 11
-    p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240))); u.maps.clear(); u.events.clear(); talk(u, p)
+    p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240, map_w=480))); u.maps.clear(); u.events.clear(); talk(u, p)
     m = p.services[11][1]; v = unpb(one(m, 4)); ui = unpb(one(v, 11))
     check("the map: a second screen for the driver display, square in the middle", p.services[11][0] == 3 and dict(m)[1] == 3 and dict(m)[6] == 1 and dict(m)[7] == 1 and dict(v)[1] == 1 and dict(v)[3] == 320 and dict(v)[5] == 240
           and dict(unpb(one(ui, 1)))[3] == 160 and dict(ui)[5] == 5 and p.services[12] == (4, [(5, 1)]), (m, v, ui))
@@ -334,7 +339,7 @@ def main():
 
     # ---- nonsense must not bring it down ----
     for i in range(400):
-        p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240 * (i % 2))))
+        p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240 * (i % 2), map_w=480)))
         if i % 4: talk(u, p)
         for _ in range(12):
             if i % 4 and p.stage == "encrypted" and u.stage in (CHANNELS, RUNNING):

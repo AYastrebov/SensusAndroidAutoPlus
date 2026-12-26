@@ -46,7 +46,7 @@ Item {
     property int mic: 1
     property int wireless: 1
     property int display: 2
-    property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always
+    property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
@@ -265,7 +265,7 @@ Item {
             Choice { width: parent.width; name: "Colours"; hint: "Of Android Auto itself"; values: [0, 1, 2]; texts: ["As the car", "Light", "Dark"]; now: plane.night0; what: 6 }
             Choice { width: parent.width; name: "Microphone"; flip: true; now: plane.mic; what: 7 }
             Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
-            Choice { width: parent.width; name: "Map on it"; hint: "Replaces the cover"; values: [0, 1, 2]; texts: ["Off", "No route", "Always"]; now: plane.map; what: 12 }
+            Choice { width: parent.width; name: "Map on it"; hint: "Live: a test"; values: [0, 1, 2, 3]; texts: ["Off", "No route", "Always", "Live"]; now: plane.map; what: 12 }
             Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours and the driver display change at once, the rest and the map with the next connection: Home, then Try again." }
         }
 
