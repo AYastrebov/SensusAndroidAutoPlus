@@ -43,14 +43,18 @@ Item {
     property int mic: 1
     property int wireless: 1
     property int display: 2
+    property int map: 0                            // a small map on the driver display when no route runs
+    property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
-    property bool showing: full && projecting === 1 && videoBad === 0
+    property bool showing: full && projecting === 1 && videoBad === 0 && pages === 0
     property int leaf: 0                           // 0 home, 1 settings, 2 log
+    function openSettings() { leaf = 1; command(13, 1); fullScreenAsked(); }
+    function openPhone() { if (pages) command(13, 0); else command(2, 0); }
     onStageChanged: { if (stage < 7) got = stage; }
     onConnectedChanged: { if (!connected) got = 0; }
     onShowingChanged: { if (showing) leaf = 0; }
@@ -109,10 +113,10 @@ Item {
         property bool live: plane.stage === 6
         property bool song: live && plane.songTitle !== ""
         MouseArea { anchors.fill: parent; onClicked: plane.fullScreenAsked() }
-        Turn { visible: tile.live && plane.guiding === 1; width: parent.width; height: tile.song ? parent.height - 130 : parent.height; large: 60 }
+        Turn { visible: tile.live && plane.guiding === 1; width: parent.width - 108; height: tile.song ? parent.height - 130 : parent.height; large: 60 }
         Column {
             visible: !(tile.live && plane.guiding === 1)
-            width: parent.width; spacing: 10
+            width: parent.width - 108; spacing: 10
             y: ((tile.song ? parent.height - 130 : parent.height) - height) / 2
             Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: 40; font.bold: true; color: plane.ink; textFormat: Text.PlainText
                    text: tile.live ? "Android Auto" : plane.lacking ? "One thing is missing" : plane.head }
@@ -121,6 +125,13 @@ Item {
         }
         Song { visible: tile.song; anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                height: 110 }
+        Rectangle {                                // the only way to the settings while the phone's picture fills the full screen
+            objectName: "gear"
+            anchors { right: parent.right; top: parent.top }
+            width: 92; height: 92; radius: 46; color: gear.pressed ? plane.primary : plane.highest
+            Image { anchors.centerIn: parent; width: 48; height: 48; source: "icons/settings" + (plane.night ? "-night.png" : "-day.png") }
+            MouseArea { id: gear; anchors.fill: parent; onClicked: plane.openSettings() }
+        }
     }
 
     // ---- in full screen, as long as there is no picture ----
@@ -184,7 +195,7 @@ Item {
                 Row {
                     x: 28; y: 322; spacing: 16; visible: !plane.lacking
                     Press { visible: plane.videoBad === 2; width: 300; strong: true; label: "Try anyway"; onHit: plane.command(9, 0) }
-                    Press { visible: plane.stage === 6 && plane.projecting === 0 && plane.videoBad === 0; width: 360; strong: true; label: "Back to Android Auto"; onHit: plane.command(2, 0) }
+                    Press { visible: plane.stage === 6 && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0; width: 360; strong: true; label: "Back to Android Auto"; onHit: plane.openPhone() }
                     Press { width: 240; strong: plane.stage > 6; label: "Try again"; onHit: plane.command(1, 0) }
                 }
                 Column {                           // the one thing the user has to bring
@@ -226,8 +237,12 @@ Item {
         // -- settings: they count from the next connection on --
         Column {
             objectName: "settings"; visible: plane.leaf === 1
-            width: parent.width; spacing: 8
-            Text { text: "Settings"; color: plane.ink; font.pixelSize: 36; font.bold: true }
+            width: parent.width; spacing: 6
+            Item {
+                width: parent.width; height: 56
+                Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 36; font.bold: true }
+                Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 56; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
+            }
             Choice { width: parent.width; name: "Connect by"; values: [0, 1]; texts: ["Cable only", "Cable or Wi-Fi"]; now: plane.wireless; what: 8 }
             Choice { width: parent.width; name: "Picture"; hint: "Lower is lighter"; values: [480, 720, 1080]; texts: ["480p", "720p", "1080p"]; now: plane.resolution; what: 3 }
             Choice { width: parent.width; name: "Per second"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; what: 4 }
@@ -235,7 +250,8 @@ Item {
             Choice { width: parent.width; name: "Colours"; values: [0, 1, 2]; texts: ["As the car", "Day", "Night"]; now: plane.night0; what: 6 }
             Choice { width: parent.width; name: "Microphone"; values: [0, 1]; texts: ["Off", "On"]; now: plane.mic; what: 7 }
             Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
-            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "The driver display changes at once, the rest with the next connection: Home, then Try again." }
+            Choice { width: parent.width; name: "Map on it"; hint: "When no route runs"; values: [0, 1]; texts: ["Off", "On"]; now: plane.map; what: 12 }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "The driver display changes at once, the rest and the map with the next connection: Home, then Try again." }
         }
 
         // -- the last lines of the log --
@@ -267,7 +283,7 @@ Item {
                     width: plane.safeWidth / 3; height: 100
                     Rectangle { anchors.centerIn: parent; width: 132; height: 72; radius: 36; color: plane.leaf === index ? plane.highest : "transparent" }
                     Image { anchors.centerIn: parent; width: 48; height: 48; source: "icons/" + modelData + (plane.night ? "-night.png" : "-day.png") }
-                    MouseArea { anchors.fill: parent; onClicked: plane.leaf = index }
+                    MouseArea { anchors.fill: parent; onClicked: { plane.leaf = index; if (index === 0 && plane.stage !== 6 && plane.pages) plane.command(13, 0); } }
                 }
             }
         }

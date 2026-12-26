@@ -10,6 +10,7 @@ files. So this shows that the program does what it should with them, not that th
 import io
 import os
 import random
+import re
 import shutil
 import struct
 import sys
@@ -1284,6 +1285,68 @@ def story_15():
     p = new_phone(); plug(p); check("the next phone", session(p)); advance(1500); check("does not begin with the last one's song", last() == ([""] * 4, ""), last())
     check("the log says whose sound it is, and which sign", "the sound is another's" in the_log() and "sign 3, with a picture: taken" in the_log())
     check("no song or street in the log", not [w for w in ("Secret", "Main Street", "Seven") if w in the_log()])
+
+
+
+def story_16():
+    """the small map on the driver display, off unless the user wants it, and the way to the settings from the small view"""
+    if CPU == "A9": os.makedirs(os.path.join(UNIT, "Temp"), exist_ok=True)     # the other goes the way without
+    def pieces(name):
+        b = open(os.path.join(HERE, "tests", name), "rb").read(); at = [m.start() for m in re.finditer(b"\0\0\0?\1(?=[\x65\x41\x61\x21])", b)] + [len(b)]
+        return b[:at[0]], [b[i:j] for i, j in zip(at, at[1:])]
+    head, frames = pieces("map.h264"); black = pieces("map-black.h264")
+    song = lambda *a: p.message(10, 0x8003, pb(*((i + 1, x) for i, x in enumerate(a) if x)))
+    last = lambda: Dim.shown[-1][1:3] if Dim.shown else None
+    image = lambda: Image.open(io.BytesIO(Dim.shown[-1][3])).convert("RGB")
+    near = lambda c, d: all(abs(a - b) < 14 for a, b in zip(c, d))
+    colours = lambda im: near(im.getpixel((10, 10)), (250, 20, 40)) and near(im.getpixel((110, 10)), (20, 200, 40)) and near(im.getpixel((10, 110)), (40, 80, 250)) and near(im.getpixel((110, 110)), (240, 220, 50))
+    block = lambda im: [x for x in range(120) if min(im.getpixel((x, 60))) > 200]
+    state = dict(i=0, sent=0)
+
+    def draw(ms):
+        """the phone draws whenever it may"""
+        end = now + ms
+        while now < end:
+            if state["sent"] - p.acks.get(11, 0) < 1:
+                p.data(11, 0, frames[state["i"] % len(frames)]); state["i"] += 1; state["sent"] += 1
+            advance(50)
+    focus = lambda: [x[3] for x in p.got if x[0] == 11 and x[2] == 0x8008]
+
+    def begin():
+        state.update(i=0); p.message(11, 0x8001, pb((1, 0), (2, 0))); p.message(11, 1, head); state["sent"] += 1
+    start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone", session(p), p.stage); advance(1000)
+    check("off, as delivered: no word of it to the phone, and nothing started", props["map"] == 0 and 11 not in p.services and "map:" not in the_log() and "map_dpi" not in the_log())
+    emit("command(int,int)", 12, 1); advance(300); check("the switch is kept", props["map"] == 1 and "driver_display_map = 1" in open(os.path.join(DATA, "settings.txt")).read())
+    unplug(); advance(2500); p = new_phone(); plug(p); check("with the next connection it is offered", session(p) and 11 in p.services and focus() == [[(1, 1)]], focus())
+    song("One", "Band", "Album"); advance(1200); check("until it comes: the song", last() == (["Android Auto+", "Band", "Album", "One"], ""), last())
+    p.message(11, 0x8001, pb((1, 0), (2, 0))); p.message(11, 1, black[0]); p.data(11, 0, black[1][0]); state["sent"] = 2; advance(2500)
+    check("an empty one is not shown", last()[1] == "" and "nothing is drawn on it" in the_log() and p.acks.get(11) == 2, (last(), p.acks))
+    p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); advance(500)                # the car shows us only while the sound is ours, and only then it is kept up to date
+    begin(); draw(1500); im = image()
+    check("the map: the square in the middle, small, the right way up, in the right colours", last()[0][3] == "One" and im.size == (120, 120) and len(Dim.shown[-1][3]) == 43254 and colours(im), (im.size, im.getpixel((10, 10)), last()))
+    check("a plain path%s" % (", in memory" if CPU == "A9" else ", beside the settings without \\Temp"), last()[1].startswith("\\Temp\\" if CPU == "A9" else "\\HDD3\\Qt\\"), last()[1])
+    n, k, seen = len(Dim.shown), state["sent"], set(); t0 = now
+    for _ in range(14): draw(1000); seen.add(tuple(block(image())[:1]))
+    at = [t for t, *_ in Dim.shown[n:]]
+    check("it moves: %d stills in 14 s, 2.5 s apart" % len(at), 4 <= len(at) <= 6 and min(b - a for a, b in zip(at, at[1:])) >= 2400 and len(seen) >= 3 and colours(image()), (at, seen))
+    check("the phone is held to 2.5 a second (%d)" % (state["sent"] - k), 20 <= state["sent"] - k <= 36, state["sent"] - k)
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); draw(1500)
+    check("a route runs: the turn", last()[0][0] == "Left, 350 m" and last()[1].endswith("turn2.png"), last())
+    p.message(9, 0x8003, pb((1, 2))); draw(1500); check("it ends: the map", last()[1].endswith(".img") and colours(image()), last())
+    n = len(focus()); p.data(11, 0, b"\0\0\0\1\x41" + rnd.randbytes(3000)); state["sent"] += 1; p.data(11, 0, rnd.randbytes(900)); state["sent"] += 1; advance(1500)
+    check("a broken picture: a whole one is asked for", focus()[n:] == [[(1, 2)], [(1, 1)]], focus()[n:]); n = len(Dim.shown); begin(); draw(4000); check("and it goes on, without the cover in between", colours(image()) and all(s[2].endswith(".img") and "map" in s[2] for s in Dim.shown[n:]), [s[2] for s in Dim.shown[n:]])
+    n = len(focus()); emit("command(int,int)", 12, 0); advance(1500); check("switched off: at once, and the phone draws no more", focus()[n:] == [[(1, 2)]] and last()[1] == "" and last()[0][3] == "One", (focus()[n:], last()))
+    p.data(11, 0, frames[0]); advance(2500); check("what still comes is left alone", last()[1] == "")
+    emit("command(int,int)", 12, 1); advance(300); check("on again: wanted", focus()[-1] == [(1, 1)]); state.update(i=0, sent=p.acks[11]); draw(4000); check("and there, though the phone did not begin anew", last()[1].endswith(".img") and colours(image()), last())
+    emit("command(int,int)", 11, 0); advance(6000); check("the driver display switched off: no map either", last() == ([""] * 4, "") and focus()[-1] == [(1, 2)], (last(), focus()[-1])); emit("command(int,int)", 11, 2)
+    # the settings from the small view
+    big = lambda: p.last(1, 0x8008)[0]
+    check("the phone has the big screen", big() == (1, 1) and props.get("pages", 0) == 0); place(3); advance(600); check("not on the home screen", big() == (1, 2))
+    emit("command(int,int)", 13, 1); place(4); advance(600); check("the gear: full screen with the pages, the phone's picture stays away", props["pages"] == 1 and big() == (1, 2) and props["stage"] == 6)
+    emit("command(int,int)", 13, 0); advance(600); check("back to the phone's picture", props["pages"] == 0 and big() == (1, 1))
+    emit("command(int,int)", 13, 1); advance(300); place(3); advance(300); check("made small: the next tap opens the phone's picture again", props["pages"] == 0); place(4); advance(600); check("so it does", big() == (1, 1))
+    unplug(); advance(3000); check("without a phone: cleared", last() == ([""] * 4, ""), last())
+    check("the log has its times, and nothing seen on it", "[map] picture 1 took" in the_log() and "Main Street" not in the_log())
 
 
 started = time.time()

@@ -73,6 +73,7 @@ static void on_log(void *c, int level, const char *t) { (void)c; log_line(level,
 static u32 on_ms(void *c) { (void)c; return GetTickCount(); }
 static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
+static void on_map(void *c, const u8 *p, u32 n, int config) { (void)c; map_push(p, n, config); }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
 
@@ -81,7 +82,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   (void)c;
   switch (e) {
   case AA_EV_STAGE:
-    if (a == AA_ENDED || a == AA_FAILED) { video_stop(); sound_quiet(); mic_open(0); }
+    if (a == AA_ENDED || a == AA_FAILED) { video_stop(); map_start(0); sound_quiet(); mic_open(0); }
     show_stage(a, t);
     break;
   case AA_EV_PHONE: lock_in(&ui_lk); put(ui.phone, sizeof ui.phone, t); lock_out(&ui_lk); break;
@@ -90,6 +91,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     LOG("[session] %s", a ? "the phone wants the screen" : "the user leaves Android Auto");
     if (a) aa_video_focus(core, on_screen); else { aa_video_focus(core, 0); lock_in(&ui_lk); ui.projecting = 0; lock_out(&ui_lk); }
     break;
+  case AA_EV_MAP: LOG("[session] the map %s", a ? "starts" : "stops"); map_start(a && g_set.map); break;
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
@@ -158,7 +160,7 @@ __attribute__((noinline)) void touch_stack(int pages)
 /* ---- the connection ---- */
 void session_start(void)
 {
-  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover };
+  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map };
   lock_init(&lk);
   lock_init(&ui_lk);
   core = aa_new(&host, ihu_alloc, ihu_free);
@@ -183,6 +185,7 @@ void session_open(int wireless)
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
   c.right_hand_drive = g_set.right_hand_drive; c.mic = g_set.mic; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
+  c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
@@ -207,6 +210,9 @@ void session_bye(void) { lock_in(&lk); aa_bye(core); lock_out(&lk); }
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
 void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
+void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); lock_out(&lk); }
+void session_map(int on) { if (!core) return; lock_in(&lk); aa_map(core, on); map_start(on); lock_out(&lk); }
+void session_map_again(void) { lock_in(&lk); aa_map_again(core); lock_out(&lk); }
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 void session_driving(int r) { restricted = r; if (!core) return; lock_in(&lk); aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }

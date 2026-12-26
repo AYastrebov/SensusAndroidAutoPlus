@@ -45,6 +45,7 @@ typedef struct {
   int full_w, full_h;                                  /* the full-screen place, as last seen */
   int wireless;                                        /* 1: look for the phone on Wi-Fi as well */
   int display;                                         /* the driver display. 0: left alone, 1: the song, 2: the next turn in its place while the phone guides */
+  int map, map_dpi;                                    /* 1: a small map there when no route runs, drawn by the phone; how large things are on it */
   int protocol;                                        /* version 1.x is asked for */
   char bluetooth[20], phone_address[20];
 } settings;
@@ -92,6 +93,9 @@ int session_voice(void);                               /* see aa_voice */
 void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
 void session_show(void);
 void session_video_again(void);
+void session_map(int on);
+void session_map_again(void);
+void session_map_done(int frames);
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 void session_screen(int ours);                         /* the picture can be seen */
 
@@ -146,6 +150,15 @@ void *qvi(const char *name);                           /* a function of QtVictor
 void dim_start(void);
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
 void dim_again(void);                                  /* tell the car once more */
+
+/* ---- map.c: the small map for it ---- */
+#define MAP_VIEW AA_MAP_H                              /* the square in the middle of what the phone draws */
+#define MAP_SIDE 120                                   /* of the still, a BMP; the car makes 100 of it */
+#define MAP_BYTES (54 + MAP_SIDE * MAP_SIDE * 3)
+void map_start(int start);
+void map_push(const u8 *p, u32 n, int config);
+int map_shown(void);
+int map_take(u8 *to);                                  /* 1: a new one, MAP_BYTES */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

@@ -8,8 +8,9 @@
 #include "tls.h"
 
 enum { F_FIRST = 1, F_LAST = 2, F_CONTROL = 4, F_CRYPT = 8 };
-enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CHANNELS };
-static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback" };
+enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CH_MAP, CH_MAP_INPUT, CHANNELS };
+static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback", "map", "map input" };
+static int streams(int ch) { return ch == CH_VIDEO || ch == CH_MAP || (ch >= CH_MEDIA && ch <= CH_MIC); }
 
 /* channel 0, and any channel when the frame says "control" */
 enum { M_VERSION = 1, M_VERSION_ANSWER, M_TLS, M_AUTH, M_DISCOVER, M_SERVICES, M_OPEN, M_OPENED, M_CLOSE, M_PING = 11, M_PONG, M_NAV_ASK, M_NAV_FOCUS,
@@ -27,8 +28,8 @@ static const char *message_name(int ch, int control, int id)
     "car devices wanted", "car devices", "user switch", "battery", "calls possible", "user switch answer", "services update" };
   static const char *const m[] = { "setup", "start", "stop", "config", "ack", "microphone wanted", "microphone answer", "screen wanted", "screen focus" };
   if (ch == CH_CONTROL || control) return id < (int)(sizeof c / sizeof *c) ? c[id] : id == 0xFF ? "UNEXPECTED MESSAGE" : id == 0xFFFF ? "FRAMING ERROR" : "?";
-  if (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x8009 ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
-  if (ch == CH_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
+  if (streams(ch)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x8009 ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
+  if (ch == CH_INPUT || ch == CH_MAP_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
   if (ch == CH_SENSOR) return id == X_ASK ? "sensor wanted" : id == X_ANSWER ? "sensor answer" : id == X_BATCH ? "sensor values" : "?";
   return "";
 }
@@ -57,6 +58,7 @@ struct aa {
   u8 plain[AA_FRAME_OUT];
   /* the channels */
   int session[CHANNELS];
+  int map_on, map_set, map_told;                       /* wanted; the phone has set it up; what it was told: 1 the map is seen, 0 it is not */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
   int focus_wanted; u32 focus_at;
@@ -210,6 +212,32 @@ static void send_services(aa *s)
   pb_sub(&w, 4, &v);
   pb_int(&w, 5, 1);                                    /* also during a call */
   add_service(&all, CH_VIDEO, 3, &w);
+
+  /* the map for the driver display: a second screen, of the kind "cluster", as LIVI offers it; with keys of its own, of which there are none */
+  if (c->map_dpi) {
+    u8 b3[64], b4[32]; pbw ui, in;
+    int side = (AA_MAP_W - AA_MAP_H) / 2;
+    pb_init(&in, b4, sizeof b4);
+    pb_int(&in, 1, 0); pb_int(&in, 2, 0); pb_int(&in, 3, side); pb_int(&in, 4, side);
+    pb_init(&ui, b3, sizeof b3);
+    pb_sub(&ui, 1, &in);
+    pb_int(&ui, 5, 5);                                 /* the turns are shown by us: the phone need not draw them on it */
+    pb_init(&v, b2, sizeof b2);
+    pb_int(&v, 1, 1); pb_int(&v, 2, 2);                /* 800x480, 30 */
+    pb_int(&v, 3, 2 * side); pb_int(&v, 4, 0);
+    pb_int(&v, 5, c->map_dpi);
+    pb_int(&v, 8, 10000);
+    pb_int(&v, 10, 3);
+    pb_sub(&v, 11, &ui);
+    pb_init(&w, b, sizeof b);
+    pb_int(&w, 1, 3);
+    pb_sub(&w, 4, &v);
+    pb_int(&w, 6, 1); pb_int(&w, 7, 1);                /* screen 1; a cluster */
+    add_service(&all, CH_MAP, 3, &w);
+    pb_init(&w, b, sizeof b);
+    pb_int(&w, 5, 1);
+    add_service(&all, CH_MAP_INPUT, 4, &w);
+  }
 
   /* touches and keys */
   static const int keys[] = { AA_KEY_HOME, AA_KEY_BACK, AA_KEY_CALL_END, AA_KEY_SEARCH, AA_KEY_PLAY_PAUSE, AA_KEY_NEXT, AA_KEY_PREVIOUS, AA_KEY_PLAY, AA_KEY_PAUSE, AA_KEY_ASSIST };
@@ -382,6 +410,23 @@ void aa_video_focus(aa *s, int ours)
   if (live(s) && s->video_started >= 0) send_video_focus(s, 1);
 }
 
+/* the map waits for the big picture: that one comes first */
+static void map_focus(aa *s)
+{
+  u8 b[16]; pbw w;
+  int seen = s->map_on && s->n.video_frames > 0;
+  if (!s->map_set || !s->ch[CH_MAP].open || s->map_told == seen) return;
+  if (s->map_told < 0 && !seen) return;
+  s->map_told = seen;
+  say(s, AA_INFO, "[aa] the map is %s", seen ? "wanted" : "not wanted");
+  pb_init(&w, b, sizeof b);
+  pb_int(&w, 1, seen ? 1 : 2);
+  send_pb(s, CH_MAP, S_VIDEO_FOCUS, &w);
+}
+void aa_map(aa *s, int on) { s->map_on = on; if (live(s)) map_focus(s); }
+void aa_map_again(aa *s) { if (!live(s) || !s->map_on) return; s->map_on = 0; map_focus(s); s->map_on = 1; map_focus(s); }
+void aa_map_done(aa *s, int frames) { if (live(s) && s->ch[CH_MAP].open && frames > 0) ack(s, CH_MAP, frames); }
+
 static u32 time_ms(const u8 *p)                        /* microseconds, 8 bytes -> ms, without a 64-bit division */
 {
   u32 hi = (u32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3], lo = (u32)p[4] << 24 | p[5] << 16 | p[6] << 8 | p[7];
@@ -403,10 +448,11 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
       ts = time_ms(p); p += 8; n -= 8;
     }
     if (ch == CH_VIDEO) {
-      if (id == S_DATA) s->n.video_frames++;
+      if (id == S_DATA && !s->n.video_frames++) map_focus(s);
       s->n.video_bytes += n;
       s->host.video(s->host.ctx, p, n, ts, id == S_CONFIG_DATA);
-    } else if (stream >= 0 && stream < AA_STREAMS) {
+    } else if (ch == CH_MAP) s->host.map(s->host.ctx, p, n, id == S_CONFIG_DATA);
+    else if (stream >= 0 && stream < AA_STREAMS) {
       s->n.audio_bytes[stream] += n;
       if (id == S_DATA) { s->host.audio(s->host.ctx, stream, p, n); ack(s, ch, 1); }
     }
@@ -415,21 +461,24 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
   case S_SETUP:
     say(s, AA_INFO, "[aa] %s: setup, kind %d", channel_name[ch], (int)pb_get(p, n, 1, 0));
     pb_int(&w, 1, 2);                                  /* ready */
-    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : 4);
+    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC || ch == CH_MAP ? 1 : 4);
     pb_int(&w, 3, 0);
     send_pb(s, ch, S_CONFIG, &w);
     if (ch == CH_VIDEO) { s->video_started = 0; send_video_focus(s, 0); }
+    if (ch == CH_MAP) { s->map_set = 1; s->map_told = -1; map_focus(s); return; }
     if (s->stage == AA_CHANNELS) set_stage(s, AA_RUNNING, 0);
     return;
   case S_START:
     s->session[ch] = (int)pb_get(p, n, 1, 0);
     say(s, AA_INFO, "[aa] %s: start, session %d, setting %d", channel_name[ch], s->session[ch], (int)pb_get(p, n, 2, 0));
     if (ch == CH_VIDEO) { s->video_started = 1; event(s, AA_EV_VIDEO, 1, 0, 0); }
+    else if (ch == CH_MAP) event(s, AA_EV_MAP, 1, 0, 0);
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 1, 0);
     return;
   case S_STOP:
     say(s, AA_INFO, "[aa] %s: stop", channel_name[ch]);
     if (ch == CH_VIDEO) { s->video_started = 0; event(s, AA_EV_VIDEO, 0, 0, 0); }
+    else if (ch == CH_MAP) event(s, AA_EV_MAP, 0, 0, 0);
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 0, 0);
     return;
   case S_ACK: if (ch == CH_MIC) { s->mic_acked = 1; int k = (int)pb_get(p, n, 2, 1); s->mic_unacked = s->mic_unacked > k ? s->mic_unacked - k : 0; } return;
@@ -447,19 +496,20 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
   }
   case S_VIDEO_ASK: {
     int mode = (int)pb_get(p, n, 2, 1), reason = (int)pb_get(p, n, 3, 0);
+    if (ch == CH_MAP) { say(s, AA_INFO, "[aa] map: focus asked for, mode %d", mode); s->map_told = -1; map_focus(s); return; }
     say(s, AA_INFO, "[aa] the phone %s, reason %d", mode == 1 || mode == 4 ? "wants the screen" : "gives the screen back", reason);
     event(s, AA_EV_VIDEO_FOCUS, mode == 1 || mode == 4, reason, 0);
     send_video_focus(s, 0);
     return;
   }
-  case S_THEME: if (ch == CH_VIDEO) send_int(s, ch, F_CRYPT, S_THEME_ANSWER, 1, 1); return;     /* its colours: taken note of */
+  case S_THEME: if (ch == CH_VIDEO || ch == CH_MAP) send_int(s, ch, F_CRYPT, S_THEME_ANSWER, 1, 1); return;     /* its colours: taken note of */
   }
 }
 
-static void on_input(aa *s, int id, const u8 *p, u32 n)
+static void on_input(aa *s, int ch, int id, const u8 *p, u32 n)
 {
   (void)p; (void)n;
-  if (id == I_BIND) send_int(s, CH_INPUT, F_CRYPT, I_BOUND, 1, 0);
+  if (id == I_BIND) send_int(s, ch, F_CRYPT, I_BOUND, 1, 0);
 }
 
 static void on_sensor(aa *s, int id, const u8 *p, u32 n)
@@ -579,7 +629,7 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
 {
   if (n < 2) { say(s, AA_ERROR, "[aa] an empty message on channel %d", ch); return; }
   int id = p[0] << 8 | p[1];
-  int data = !control && (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) && (id == S_DATA || id == S_CONFIG_DATA || id == S_ACK);
+  int data = !control && streams(ch) && (id == S_DATA || id == S_CONFIG_DATA || id == S_ACK);
   p += 2; n -= 2;
   if (ch >= CHANNELS) { say(s, AA_ERROR, "[aa] < channel %d, which is not ours: %x, %u bytes", ch, id, n); return; }
   if (data ? s->told[ch]++ < 5 : id != M_PING && id != M_PONG) {
@@ -589,8 +639,8 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
     say(s, AA_DETAIL, "[aa] < %s: %s (%x), %u bytes: %s", channel_name[ch], message_name(ch, control, id), id, n, t);
   }
   if (ch == CH_CONTROL || control) on_control(s, ch, id, p, n);
-  else if (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) on_stream(s, ch, id, p, n);
-  else if (ch == CH_INPUT) on_input(s, id, p, n);
+  else if (streams(ch)) on_stream(s, ch, id, p, n);
+  else if (ch == CH_INPUT || ch == CH_MAP_INPUT) on_input(s, ch, id, p, n);
   else if (ch == CH_SENSOR) on_sensor(s, id, p, n);
   else if (ch == CH_BLUETOOTH) on_bluetooth(s, id, p, n);
   else if (ch == CH_NAVIGATION) on_navigation(s, id, p, n);
@@ -702,6 +752,7 @@ void aa_start(aa *s, const aa_config *c)
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
   s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
+  s->map_on = 1; s->map_set = 0; s->map_told = -1;
   s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);

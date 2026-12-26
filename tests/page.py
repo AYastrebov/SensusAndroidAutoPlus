@@ -100,7 +100,7 @@ check("the bar opens the settings", leaf(1) == 1); shot("2-settings")
 from PySide6.QtCore import QObject  # noqa: E402
 rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("all of them are above the bar", low <= 56 + 856 - 100, low)
 
-for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Night", (6, 2)), ("Cable only", (8, 0)), ("Off", (7, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2))):
+for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Night", (6, 2)), ("Cable only", (8, 0)), ("Off", (7, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2)), ("On", (7, 1))):
     commands.clear(); at = find(label)
     if at: tap(*at)
     check("the button \"%s\"" % label, commands == [want], (at, commands))
@@ -134,6 +134,14 @@ check("a mouse", [f[0] for f in fingers] == [0, 2, 3, 1] and fingers[0][2:] == (
 put(videoBad=1); shot("8-no-picture"); put(videoBad=0)
 put(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3); shot("9-home-both")
 tap(384, 560); check("a tap on the home screen asks for full screen", full == [1])
+g = root.findChild(QObject, "gear"); c = g.mapToScene(QPointF(g.width() / 2, g.height() / 2)); commands.clear(); tap(int(c.x()), int(c.y()))
+check("the gear there opens the settings", commands == [(13, 1)] and full == [1, 1] and root.property("leaf") == 1, (commands, full))
+put(pages=1, projecting=1, layoutState=4, **{k: v for k, v in FULL.items() if k != "layoutState"}); shot("2-settings-connected"); rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y()
+check("over the phone's picture, above the bar", root.property("showing") is False and rows.isVisible() and low <= 56 + 856 - 100, low)
+commands.clear(); fingers.clear(); tap(*find("Open Android Auto")); check("and back", commands == [(13, 0)] and not fingers, commands)
+leaf(0); shot("6-pages-home"); commands.clear(); tap(*find("Back to Android Auto")); check("from home too", commands == [(13, 0)], commands)
+put(pages=0); check("then it is the phone's", root.property("showing") is True and root.property("leaf") == 0)
+full[:] = [1]; put(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3)
 commands.clear(); tap(8 + 748 - 28 - 210, 499 + 397 - 16 - 55); check("its previous button does not", commands == [(10, 88)] and full == [1], (commands, full))
 put(songTitle=""); shot("9-home-turn"); put(guiding=0, songTitle="A song"); shot("9-home-song"); put(songTitle=""); shot("9-home-live")
 put(stage=0, projecting=0, connected=0, phone="", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot."); shot("9-home-waiting")

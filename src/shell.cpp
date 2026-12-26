@@ -101,7 +101,7 @@ public:
 
   AutoShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
     : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), asked(false), frames(0), blank(0), beat(0), beats(0), seen(0),
-      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), last(), said() { said.dark = -1; }
+      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), pages(0), last(), said() { said.dark = -1; }
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
   void *qt_metacast(const char *name) override { return name && same(name, "AutoShell") ? this : QObject::qt_metacast(name); }
@@ -173,7 +173,9 @@ public:
     case 7: g_set.mic = v; break;
     case 8: g_set.wireless = v; break;
     case 9: video_dare(); return;
-    case 11: g_set.display = v; break;
+    case 11: g_set.display = v; session_map(g_set.map && v); break;
+    case 12: g_set.map = v; session_map(v && g_set.display); break;
+    case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
     default: return;
     }
@@ -233,6 +235,7 @@ public:
     if (described != now) { described = now; describe(sysui, now == 1); }
     if (changing && l.layoutState != 3 && l.layoutState != 4) return;      /* on its way out: as it is until onDid */
     if (l.x != last.x || l.y != last.y || l.width != last.width || l.height != last.height || l.secondaryY != last.secondaryY || l.layoutState != last.layoutState) {
+      if (last.layoutState == 4 && l.layoutState != 4 && pages) { pages = 0; set("pages", 0); }      /* next time it opens with the phone's picture again */
       last = l;
       LOG("[view] layout x=%d y=%d w=%d h=%d free from %d,%d state=%u", l.x, l.y, l.width, l.height, l.secondaryX, l.secondaryY, l.layoutState);
       place(l);
@@ -256,6 +259,7 @@ public:
   void show()
   {
     bool full = last.layoutState == 4;
+    if (pages) full = false;
     int on = full && said.projecting && !said.video_bad;
     session_screen(full);
     if (on) screen_place(last.x, last.y, last.width, last.height); else screen_place(0, 0, 0, 0);
@@ -324,7 +328,7 @@ private:
   void showSettings()
   {
     told_size = g_set.resolution;
-    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display);
+    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map);
     set("version", APP_VERSION);
   }
 
@@ -355,6 +359,7 @@ private:
   int pressed;
   bool touches;
   int mouse_only, shown, told_size;
+  int pages;                                           /* 1: the settings are open although the phone's picture could be shown */
   SystemUI_LayoutInfo last;
   ui_state said;
 };
