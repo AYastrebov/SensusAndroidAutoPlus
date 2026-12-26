@@ -31,8 +31,8 @@ Item {
         check(name + ": " + texts + " texts, " + pics + " pictures, all inside", texts > 0 && bad.length === 0, bad.join("; "))
         for (var i = 0; i < want.length; i++) check(name + " says \\"" + want[i] + "\\"", all.indexOf(want[i]) >= 0, all)
     }
-    property var full: ({ safeX: 10, safeY: 56, safeWidth: 748, safeHeight: 856, freeY: 56, layoutState: 4 })
-    property var home: ({ safeX: 8, safeY: 320, safeWidth: 748, safeHeight: 576, freeY: 499, layoutState: 3 })
+    property var full: ({ safeX: 10, safeY: 56, safeWidth: 748, safeHeight: 856, freeY: 56, layoutState: 4, viewX: 10, viewY: 56, viewWidth: 748, viewHeight: 856 })
+    property var home: ({ safeX: 8, safeY: 320, safeWidth: 748, safeHeight: 576, freeY: 499, layoutState: 3, viewX: 209, viewY: 499, viewWidth: 346, viewHeight: 397 })
     property var steps: [
         function () { check("both files load", l.status === Loader.Ready && r.status === Loader.Ready, ""); put(full); put({ version: "0.1.0", dark: 1, identity: 2 }) },
         function () { looks("a broken stick certificate", ["headunit.crt", "built-in certificate", "Your certificate cannot be used"]); put({ identity: 1, head: "Connect your phone", detail: "Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot." }) },
@@ -44,6 +44,8 @@ Item {
         function () { looks("connected", ["350 m", "Somebody", "Back to Android Auto"]); put({ videoBad: 2 }) },
         function () { looks("left alone", ["Try anyway"]); put({ videoBad: 0, projecting: 1 }) },
         function () { var n = 0; each(p, function (c) { if (c.text) n++ }); check("nothing over the picture", p.showing && n === 0, n); put(home) },
+        function () { var n = 0, s = []; each(p, function (c) { if (c.text) n++; if (c.sourceSize !== undefined && c.status === Image.Ready) s.push(String(c.source).replace(/.*\\//, "")) })
+            check("small: the picture, a gear and full screen, no text", p.showing && n === 0 && s.join() === "settings-day.png,full-day.png", n + " " + s.join()); put({ projecting: 0 }) },
         function () { looks("tile", ["350 m", "Somebody"]); put({ guiding: 0, songTitle: "" }) },
         function () { looks("tile, nothing on", ["Android Auto"]); for (var i = 1; i < 17; i++) p.sign = i; Qt.quit() }]
     property int at: 0

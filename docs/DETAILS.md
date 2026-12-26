@@ -44,7 +44,9 @@ screen with the next connection after it is switched on. Its pictures are decode
 or fewer on a slow unit. Off, the phone is not told of it and nothing of it runs. If the phone draws nothing there, the cover or the sign stays. `map_dpi` in the settings file (120 to 480, usually 240)
 makes things on it larger or smaller. In the log: `[map]`.
 
-**The settings while a phone is connected**: make the app small and press the gear there. *Open Android Auto* leads back.
+## The small view
+Made small, the app goes on showing Android Auto: the same picture, smaller, and it takes touches there too. The gear on its left opens the settings (*Open Android Auto* leads back), the button on
+its right makes it full screen. The picture is as high as what the car leaves free there. When the app is not on the screen at all, the phone stops sending pictures.
 
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one that aasdk, OpenAuto and the

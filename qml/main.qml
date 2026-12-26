@@ -12,6 +12,10 @@ Item {
     property int safeWidth: 0
     property int safeHeight: 0
     property int freeY: 0                          // on the home screen a banner of the unit covers what is above
+    property int viewX: 0                          // the phone's picture: the whole place in full screen, the middle of what is free in the small view
+    property int viewY: 0
+    property int viewWidth: 0
+    property int viewHeight: 0
     property int layoutState: 0                    // 3: a place on the home screen, 4: full screen
     property int mouseOnly: 0
     property int stage: 0                          // 1 to 6: how far the connection is, 7 ended, 8 failed
@@ -51,10 +55,12 @@ Item {
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
-    property bool showing: full && projecting === 1 && videoBad === 0 && pages === 0
+    property bool small: layoutState === 3
+    property bool showing: (full || small) && projecting === 1 && videoBad === 0 && pages === 0
     property int leaf: 0                           // 0 home, 1 settings, 2 log
     function openSettings() { leaf = 1; command(13, 1); fullScreenAsked(); }
     function openPhone() { if (pages) command(13, 0); else command(2, 0); }
+    function openFull() { if (stage === 6 && projecting === 0 && pages === 0) command(2, 0); fullScreenAsked(); }      // left in the phone's menu: back to it at once
     onStageChanged: { if (stage < 7) got = stage; }
     onConnectedChanged: { if (!connected) got = 0; }
     onShowingChanged: { if (showing) leaf = 0; }
@@ -71,14 +77,15 @@ Item {
 
     Rectangle {                                    // everything outside of the app's place stays see-through
         x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
-        color: plane.showing ? "black" : plane.back
+        color: plane.showing && plane.full ? "black" : plane.back
     }
 
     // ---- the phone's picture: only the fingers on it ----
     Item {
         id: glass
         visible: plane.showing
-        x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
+        x: plane.viewX; y: plane.viewY; width: plane.viewWidth; height: plane.viewHeight
+        Rectangle { anchors.fill: parent; color: "black" }
         function tell(kind, id, x, y) {
             plane.finger(kind, id, Math.round(x * 10000 / Math.max(1, width)), Math.round(y * 10000 / Math.max(1, height)));
         }
@@ -105,14 +112,23 @@ Item {
         }
     }
 
-    // ---- on the home screen of the car ----
+    // ---- the small view with the phone's picture in it: a button on each side ----
+    Item {
+        visible: plane.showing && plane.small
+        x: plane.safeX; y: plane.freeY; width: plane.safeWidth; height: plane.safeY + plane.safeHeight - plane.freeY
+        property int side: (width - plane.viewWidth) / 2
+        Knob { objectName: "smallGear"; strong: true; width: 92; height: 92; sign: "settings"; x: (parent.side - width) / 2; anchors.verticalCenter: parent.verticalCenter; onHit: plane.openSettings() }
+        Knob { objectName: "smallFull"; strong: true; width: 92; height: 92; sign: "full"; x: parent.width - (parent.side + width) / 2; anchors.verticalCenter: parent.verticalCenter; onHit: plane.openFull() }
+    }
+
+    // ---- the small view without it ----
     Item {
         id: tile
-        visible: plane.layoutState === 3
+        visible: plane.small && !plane.showing
         x: plane.safeX + 28; y: plane.freeY + 16; width: plane.safeWidth - 56; height: plane.safeY + plane.safeHeight - plane.freeY - 32
         property bool live: plane.stage === 6
         property bool song: live && plane.songTitle !== ""
-        MouseArea { anchors.fill: parent; onClicked: plane.fullScreenAsked() }
+        MouseArea { anchors.fill: parent; onClicked: plane.openFull() }
         Turn { visible: tile.live && plane.guiding === 1; width: parent.width - 108; height: tile.song ? parent.height - 130 : parent.height; large: 60 }
         Column {
             visible: !(tile.live && plane.guiding === 1)

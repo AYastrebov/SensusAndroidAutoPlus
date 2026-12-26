@@ -9,7 +9,7 @@ SIZES = {"app_pane": (84, 56), "icon": (84, 56), "mini": (80, 54), "tile_icon": 
 NIGHT, DAY, ON = (228, 225, 238), (27, 27, 36), (234, 232, 255)                                   # Prodigy's on-surface, and on-primary-container
 SIGNS = ["straight:eb95", "left:eba6", "right:ebab", "slight-left:eba4", "slight-right:eb9a", "sharp-left:eba7", "sharp-right:ebaa", "u-left:eba1", "u-right:eba2",
          "fork-left:eba0", "fork-right:ebac", "merge:eb98", "round-left:eb99", "round-right:eba3", "ferry:e532", "there:f06e"]      # the order of aa_sign, from 1
-PLAIN = ["home:e88a", "android:e859", "settings:e8b8", "log:ef42", "previous:e045", "play:e037", "pause:e034", "next:e044"]
+PLAIN = ["home:e88a", "android:e859", "settings:e8b8", "log:ef42", "previous:e045", "play:e037", "pause:e034", "next:e044", "full:e5d0"]
 
 
 def fit(pic, canvas, size):

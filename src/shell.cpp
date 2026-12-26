@@ -101,7 +101,7 @@ public:
 
   AutoShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
     : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), asked(false), frames(0), blank(0), beat(0), beats(0), seen(0),
-      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), pages(0), last(), said() { said.dark = -1; }
+      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), pages(0), top(0), smaller(false), last(), said() { said.dark = -1; }
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
   void *qt_metacast(const char *name) override { return name && same(name, "AutoShell") ? this : QObject::qt_metacast(name); }
@@ -246,7 +246,7 @@ public:
 
   void place(const SystemUI_LayoutInfo &l)
   {
-    int top = l.layoutState == 3 && l.secondaryY > l.y && l.secondaryY < l.y + l.height - 100 ? l.secondaryY : l.y;     /* a banner of the unit covers what is above */
+    top = l.layoutState == 3 && l.secondaryY > l.y && l.secondaryY < l.y + l.height - 100 ? l.secondaryY : l.y;     /* a banner of the unit covers what is above */
     set("safeX", l.x); set("safeY", l.y); set("safeWidth", l.width); set("safeHeight", l.height); set("freeY", top); set("layoutState", (int)l.layoutState);
     if (l.layoutState == 4 && l.width >= 300 && l.height >= 300 && (l.width != g_set.full_w || l.height != g_set.full_h)) {
       LOG("[view] the full screen is %dx%d here, not %dx%d: the next session fits it", l.width, l.height, g_set.full_w, g_set.full_h);
@@ -256,14 +256,25 @@ public:
     show();
   }
 
-  /* the phone's picture: in full screen, all of the place; otherwise the phone is told that the screen is not its own */
+  /* The phone's picture: in full screen, all of the place; in the small view the same picture made smaller, as high as
+   * what is free there, in the middle, with a button of the page on each side. Otherwise the phone is told that the
+   * screen is not its own. */
   void show()
   {
-    bool full = last.layoutState == 4;
-    if (pages) full = false;
-    int on = full && said.projecting && !said.video_bad;
-    session_screen(full);
-    if (on) screen_place(last.x, last.y, last.width, last.height); else screen_place(0, 0, 0, 0);
+    bool small = last.layoutState == 3, open = (small || last.layoutState == 4) && !pages;
+    int on = open && said.projecting && !said.video_bad, x = last.x, y = last.y, w = last.width, h = last.height;
+    if (small) {
+      const int side = 112;                            /* a button and its margins */
+      y = top; h = last.y + last.height - top;
+      w = h * g_set.full_w / g_set.full_h;
+      if (w > last.width - 2 * side) { w = last.width - 2 * side; h = w * g_set.full_h / g_set.full_w; y += (last.y + last.height - top - h) / 2; }
+      x += (last.width - w) / 2;
+      if (w < 100 || h < 100) on = 0;                  /* no room */
+    }
+    set("viewX", x); set("viewY", y); set("viewWidth", w); set("viewHeight", h);
+    session_screen(open);
+    if (on) screen_place(x, y, w, h); else screen_place(0, 0, 0, 0);
+    if (small != smaller) { smaller = small; if (on) { LOG("[view] the phone's picture is now %dx%d at %d,%d", w, h, x, y); view->quickWindow()->update(); } }
     if (on != shown) { shown = on; LOG("[view] the phone's picture is %s", on ? "on the screen" : "not shown"); view->quickWindow()->update(); }
   }
 
@@ -361,6 +372,8 @@ private:
   bool touches;
   int mouse_only, shown, told_size;
   int pages;                                           /* 1: the settings are open although the phone's picture could be shown */
+  int top;                                             /* where the part of the place begins that no banner of the unit covers */
+  bool smaller;
   SystemUI_LayoutInfo last;
   ui_state said;
 };

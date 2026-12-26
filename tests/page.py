@@ -39,7 +39,7 @@ cpp = open(os.path.join(HERE, "src", "shell.cpp"), encoding="utf-8").read()
 set_by_program = set(re.findall(r'\bset\("(\w+)"', cpp))
 declared = set(re.findall(r"^    property \w+ (\w+)", QML["main.qml"], re.M))
 check("the page has every property the program sets", set_by_program <= declared, set_by_program - declared)
-pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {"%s-%s.png" % (n, d) for n in ("home", "settings", "log", "previous", "next", "play", "pause") for d in ("night", "day")} | {"sign%d.png" % i for i in range(1, 17)}
+pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {"%s-%s.png" % (n, d) for n in ("home", "settings", "log", "previous", "next", "play", "pause", "full") for d in ("night", "day")} | {"sign%d.png" % i for i in range(1, 17)}
 check("every picture is there", pics <= set(os.listdir(os.path.join(HERE, "qml", "icons"))), pics - set(os.listdir(os.path.join(HERE, "qml", "icons"))))
 
 app = QGuiApplication([])
@@ -71,7 +71,8 @@ def shot(name):
     im = view.grabWindow(); im.save(os.path.join(OUT, name + ".png")); return im
 
 
-FULL = dict(safeX=10, safeY=56, safeWidth=748, safeHeight=856, freeY=56, layoutState=4)
+FULL = dict(safeX=10, safeY=56, safeWidth=748, safeHeight=856, freeY=56, layoutState=4, viewX=10, viewY=56, viewWidth=748, viewHeight=856)
+SMALL = dict(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3, viewX=209, viewY=499, viewWidth=346, viewHeight=397)
 lines = "\n".join("[aa] stage: TLS handshake, line %d of the log with some words in it that make it long enough to wrap around" % i for i in range(24))
 put(version="0.1.0", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot.", lines=lines, dark=1, identity=3, **FULL)
 shot("0-no-certificate")
@@ -132,8 +133,18 @@ fingers.clear(); put(mouseOnly=1)
 QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, QPoint(384, 484)); QTest.mouseMove(view, QPoint(197, 484)); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, QPoint(197, 484))
 check("a mouse", [f[0] for f in fingers] == [0, 2, 3, 1] and fingers[0][2:] == (5000, 5000), fingers)
 put(videoBad=1); shot("8-no-picture"); put(videoBad=0)
-put(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3); shot("9-home-both")
-tap(384, 560); check("a tap on the home screen asks for full screen", full == [1])
+put(mouseOnly=1, **SMALL); im = shot("9-small")
+check("small: black under the picture, the page's colour beside it", im.pixelColor(382, 700) == QColor("black") and im.pixelColor(20, 510) == root.property("back"), (im.pixelColor(382, 700).name(), im.pixelColor(20, 510).name()))
+
+
+def press(name): g = root.findChild(QObject, name); c = g.mapToScene(QPointF(g.width() / 2, g.height() / 2)); tap(int(c.x()), int(c.y())); return int(c.x()), int(c.y())
+
+
+fingers.clear(); commands.clear(); tap(209 + 173, 499 + 100); check("a finger there is the phone's, to scale", [f[0] for f in fingers if f[0] < 2] == [0, 1] and fingers[0][2:] == (5000, 2519) and not full and not commands, (fingers, full))
+fingers.clear(); at = press("smallFull"); check("the button for full screen", full == [1] and not commands and not fingers and at[0] > 555 + 46, (at, full, commands)); full.clear()
+at = press("smallGear"); check("the button for the settings", commands == [(13, 1)] and full == [1] and root.property("leaf") == 1 and not fingers and at[0] < 209 - 46, (at, commands, full))
+root.setProperty("leaf", 0); full.clear(); commands.clear(); put(projecting=0); shot("9-home-both")
+tap(384, 560); check("a tap without the picture asks for full screen, and for the phone's picture", full == [1] and commands == [(2, 0)], (full, commands))
 g = root.findChild(QObject, "gear"); c = g.mapToScene(QPointF(g.width() / 2, g.height() / 2)); commands.clear(); tap(int(c.x()), int(c.y()))
 check("the gear there opens the settings", commands == [(13, 1)] and full == [1, 1] and root.property("leaf") == 1, (commands, full))
 put(pages=1, projecting=1, layoutState=4, **{k: v for k, v in FULL.items() if k != "layoutState"}); shot("2-settings-connected"); rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y()
@@ -141,7 +152,7 @@ check("over the phone's picture, above the bar", root.property("showing") is Fal
 commands.clear(); fingers.clear(); tap(*find("Open Android Auto")); check("and back", commands == [(13, 0)] and not fingers, commands)
 leaf(0); shot("6-pages-home"); commands.clear(); tap(*find("Back to Android Auto")); check("from home too", commands == [(13, 0)], commands)
 put(pages=0); check("then it is the phone's", root.property("showing") is True and root.property("leaf") == 0)
-full[:] = [1]; put(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3)
+full[:] = [1]; put(projecting=0, **SMALL)
 commands.clear(); tap(8 + 748 - 28 - 210, 499 + 397 - 16 - 55); check("its previous button does not", commands == [(10, 88)] and full == [1], (commands, full))
 put(songTitle=""); shot("9-home-turn"); put(guiding=0, songTitle="A song"); shot("9-home-song"); put(songTitle=""); shot("9-home-live")
 put(stage=0, projecting=0, connected=0, phone="", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot."); shot("9-home-waiting")
