@@ -1559,6 +1559,7 @@ def live_map(part):
         n = len(Plane.frames); begin(black[0]); p.data(11, 0, black[1][0]); state["sent"] += 1; advance(500); wiped = [f[1] for f in Plane.frames[n:]][-3:]
         check("the phone draws no map any more: wiped, given back", wiped == ["clear"] * 3 and Plane.owner is None and Plane.calls[-1] == "eglDestroyContext", wiped)
         begin(); draw(1000); check("and here again", Plane.frames[-1][1] != "clear" and colours(Plane.frames[-1][1]))
+        Plane.show = False; draw(1500); check("the navigation has hidden the plane: it is on again", Plane.show)
         Plane.other = True; draw(1500); Plane.other = False
         n = len(Plane.frames); emit("command(int,int)", 12, 0); advance(600); check("switched off: wiped at once", [f[1] for f in Plane.frames[-3:]] == ["clear"] * 3 and Plane.owner is None)
         lost = re.findall(r"closed after (\d+) frames, (\d+) of them not seen", the_log()); check("the log tells when another draws there too: %s" % lost[-1:], int(lost[0][1]) == 0 and int(lost[-1][1]) > 10, lost)
@@ -1570,7 +1571,7 @@ def live_map(part):
         check("%s: the small still map instead" % what, len(Plane.frames) == n and Dim.shown[-1][2].endswith(".img") and Plane.owner is None and not os.path.exists(marker), (len(Plane.frames) - n, Dim.shown[-1][1:3]))
         [setattr(Plane, k, v) for k, v in old.items()]; unplug(); advance(2500)
     if part == 1: return
-    Plane.kind = 0; p = connect(); begin(); draw(1000); check("and with the next connection it works again, also if the unit does not say which display it has", colours(Plane.frames[-1][1])); unplug(); advance(2500)
+    Plane.kind = 0; n = len(Plane.frames); p = connect(); begin(); draw(2000); check("not known which display it has: asked again for 3 s", len(Plane.frames) == n); draw(2500); check("and with the next connection it works again, also if the unit does not say which display it has", colours(Plane.frames[-1][1])); unplug(); advance(2500)
     check("the cable is pulled: wiped", [f[1] for f in Plane.frames[-3:]] == ["clear"] * 3 and Plane.owner is None)
 
 

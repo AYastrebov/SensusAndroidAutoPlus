@@ -5,8 +5,9 @@
  * eglSwapBuffers finishes goes to the plane its memory belongs to.
  *
  * All on one thread, map.c's, with an OpenGL context of its own. The navigation draws into the same two buffers: while its map is
- * live the two may take turns. So NGFX_Hide is never called (the navigation shares that switch), eglTerminate neither (Qt uses the
- * same display), and at the end both buffers are wiped to transparent. As in screen.c no function that takes a float is called. */
+ * live the two may take turns. The switch of the plane is shared as well: NGFX_Hide is never called here, and as the navigation hides
+ * the plane when it has nothing to draw, NGFX_Show is called again every second. eglTerminate is not called either (Qt uses the same
+ * display), and at the end both buffers are wiped to transparent. As in screen.c no function that takes a float is called. */
 #include "unit.h"
 
 enum { W = 640, H = 480 };
@@ -163,6 +164,7 @@ static int other_display(void)
   if (!make || !kind || !drop) return 0;
   make(setting);
   int k = kind(setting) & 0xFF;
+  for (int i = 0; !k && i < 300; i++) { Sleep(10); k = kind(setting) & 0xFF; }      /* not known yet: the navigation asks for 3 s too, then takes it for 2 */
   drop(setting);
   LOG("[plane] the unit says its driver display is of kind %d", k);
   return k && k != 2;
@@ -193,7 +195,6 @@ static int open_it(void)
   if (!window || !eglMakeCurrent(display, window, window, context)) { LOGE("[plane] no window surface: error %x", eglGetError()); let_go(); return 0; }
   eglSwapInterval(display, 1);
   if (!set_up()) { let_go(); return 0; }
-  surface_show(1);                                     /* only noted: the next flip carries it out */
   frames = elsewhere = slowest = last_shown = 0;
   return 1;
 }
@@ -231,6 +232,7 @@ int plane_draw(const u8 *y, int w, int h)              /* planes of w x h, then 
   }
   glVertexAttribPointer(0, 4, FLOAT, 0, 0, corners);
   glDrawArrays(TRIANGLE_STRIP, 0, 4);
+  if (frames % 30 == 0) surface_show(1);               /* only noted: the next flip carries it out */
   u32 took = GetTickCount();
   if (!eglSwapBuffers(display, window)) { LOGE("[plane] frame %u: error %x. The still map instead", frames, eglGetError()); let_go(); mark(0); state = -1; return 0; }
   took = GetTickCount() - took;
