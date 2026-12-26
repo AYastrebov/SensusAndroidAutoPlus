@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..40, 101..116> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..40, 101..118> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -1109,7 +1109,7 @@ def story_3():
 def story_4():
     """directions while the radio plays; other settings from a stick; an identity from it"""
     d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d)
-    open(os.path.join(d, "settings.txt"), "w", newline="").write("; mine\r\nresolution = 1080\r\nfps=60\r\nsize = 125\r\nnonsense = 4\r\nmicrophone = 7\r\nkeep_pictures = 1\r\nprotocol = 6\r\nbluetooth_address = 00:11:22:33:44:55\r\n")
+    open(os.path.join(d, "settings.txt"), "w", newline="").write("; mine\r\nresolution = 1080\r\nfps=60\r\nsize = 125\r\nnonsense = 4\r\nmicrophone = 7\r\nkeep_pictures = 1\r\nprotocol = 6\r\ndriver_display_map = 0\r\nbluetooth_address = 00:11:22:33:44:55\r\n")
     for a, b in (("unit-ec.pem", "identity-cert.pem"), ("unit-ec.key", "identity-key.pem")): shutil.copy(os.path.join(CERTS, a), os.path.join(d, b))
     Car.sound_free, Car.second_free = False, True
     start(); place(4); advance(4000)
@@ -1698,6 +1698,34 @@ def live_map(part):
         check("the mark is gone", not os.path.exists(marker))
         check("the cover's place is left to the song", Dim.shown[-1][1][3] == "One" and not Dim.shown[-1][2].endswith(".img"), Dim.shown[-1][1:3])
         return
+    if part in (7, 8):                                        # the look it has on an IHU 3.0: the phone's card left out, the gauges' room, a small card of ours
+        left_out = lambda: [m[1] for m in unpb(dict(unpb(one(p.services[11][1], 4)))[11]) if m[0] == 5]
+        room = lambda: [dict(unpb(m[1])) for m in unpb(dict(unpb(one(p.services[11][1], 4)))[11]) if m[0] == 3]
+        route = lambda on: (p.message(9, 0x8003, pb((1, 1 if on else 2))), on and (p.message(9, 0x8004, pb((1, "\u00d6stergatan"), (2, 1), (3, 4))), p.message(9, 0x8005, pb((1, 350)))))
+        whole = lambda: [[seen(Plane.frames[-1][1])(x, y) for x in range(0, 640, 5)] for y in range(0, 480, 5)]
+        def card():
+            """what a route changes on the display, in steps of 5 points: the rows and columns, and how many of them are white"""
+            state["i"] = 0; route(False); advance(300); draw(300); emit_i = state["i"]; before = whole_at(emit_i); route(True); advance(300); after = whole_at(emit_i)
+            at = [(x * 5, y * 5) for y in range(96) for x in range(128) if not near(before[y][x], after[y][x])]
+            return at, sum(min(after[y // 5][x // 5]) > 200 for x, y in at)
+        def whole_at(i):                                 # with the same picture of the phone both times
+            begin(); draw(700); state["i"] = 0; begin(); p.data(11, 0, frames[0]); state["sent"] += 1; advance(400); return whole()
+        emit("command(int,int)", 12, 3); advance(200)
+        if part == 7:
+            p = connect(); check("the phone is asked for 4.3, and to leave its card out", p.asked == 43 and left_out() == [5], (p.asked, left_out()))
+            check("it knows what the gauges and the card cover", room() == [{1: 140, 2: 44, 3: 80, 4: 80}] and dict(unpb(one(p.services[11][1], 4)))[5] == 140, room())
+            begin(); draw(1000); check("without a route: the map alone", colours(Plane.frames[-1][1]) and "shown by us" not in the_log())
+            at, white = card(); xs, ys = [x for x, _ in at], [y for _, y in at]
+            check("a route: our card between the gauges, and nothing beside it", at and 100 <= min(xs) < 115 and 525 < max(xs) < 540 and 50 <= min(ys) < 60 and 125 <= max(ys) < 134, (min(xs), max(xs), min(ys), max(ys)) if at else at)
+            check("with something written on it", white > 20 and "shown by us" in the_log(), white)
+            check("every picture is answered for once", 0 <= state["sent"] - p.acks[11] <= 2, (state["sent"], p.acks[11]))
+            route(False); advance(300); draw(500); check("the route ends: the map alone", colours(Plane.frames[-1][1]) and near(seen(Plane.frames[-1][1])(120, 40), seen(Plane.frames[-1][1])(120, 60)))
+            check("the picture on the big screen is asked for as before", dict(unpb(one(p.services[1][1], 4)))[1] == 2)
+        else:
+            p = new_phone(); p.oldest = 1; plug(p); check("a phone that refuses 4.3", until(lambda: p.stage == "refused") and p.asked == 43); advance(1000); unplug(); advance(3000)
+            p = new_phone(); p.oldest = 1; plug(p); check("the next try is with 1.6, and it works", session(p) and p.asked == 6, (p.stage, p.asked)); advance(500)
+            begin(); draw(500); at, _ = card(); check("the phone draws its card, we do not", mine() and not at, at[:4])
+        return
     if part == 3:
         emit("command(int,int)", 12, 3); p = connect(); song(); begin(); draw(1000); check("it is on the display", mine())
         begin(black[0]); p.data(11, 0, black[1][0]); state["sent"] += 1; advance(500); check("the phone draws no map any more: the car's addresses are back, then our memory is freed", given_back(), Plane.whose())
@@ -1729,7 +1757,7 @@ def live_map(part):
         Plane.kind = 0; emit("command(int,int)", 12, 3); p = connect(); begin(); draw(1000); check("asked which display it has", "?GetCombinedInstrument@APS_SharedMemoryCarConfigGetter@@QAAEXZ" in called and not Plane.frames)
         Plane.kind = 2; check("closed in the middle of that", close()); check("nothing of ours came on the display", Plane.whose() == "car" and not Plane.frames, Plane.regs)
         advance(4000); check("nor after that", Plane.whose() == "car" and not Plane.frames, Plane.regs); check("and it does not count as a crash", not os.path.exists(marker)); return
-    if part == 7:
+    if part == 9:
         emit("command(int,int)", 12, 3); p = connect(); begin(); draw(1000); n, a = len(Plane.frames), p.acks[11]
         for i in range(60): p.data(11, 0, frames[state["i"] % len(frames)]); state["i"] += 1; state["sent"] += 1; advance(33)
         check("30 pictures a second: every one is shown, and answered before the next", len(Plane.frames) - n >= 59 and state["sent"] == p.acks[11], (len(Plane.frames) - n, state["sent"], p.acks[11]))
@@ -2023,7 +2051,7 @@ def story_39():
 
 def story_40():
     """the live map keeps up: every picture of thirty a second, a backlog, a damaged picture"""
-    live_map(7)
+    live_map(9)
 
 
 started = time.time()
@@ -2090,6 +2118,16 @@ def story_115():
     check("and spoken to as soon as it is back, as before", Usb.talk_at - Usb.reset_at < 2000, Usb.talk_at - Usb.reset_at)
     check("then it is ours", session(Usb.phone) and Usb.accessory_resets == 1, (Usb.accessory_resets, the_log()[-900:]))
     check("no mark is written: the old one lies there untouched", open(mark).read() == "old", open(mark).read())
+
+
+def story_117():
+    """the live map on a 3.2 looks as it does on a 3.0: our small card in place of the phone's, and room for the gauges"""
+    live_map(7)
+
+
+def story_118():
+    """the same, with a phone that refuses the version it takes"""
+    live_map(8)
 
 
 def story_110():

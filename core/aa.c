@@ -531,7 +531,7 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
   case S_SETUP:
     say(s, AA_INFO, "[aa] %s: setup, kind %d", channel_name[ch], (int)pb_get(p, n, 1, 0));
     pb_int(&w, 1, 2);                                  /* ready */
-    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_w <= AA_MAP_H ? 1 : s->conf.map_beside ? 2 : 3 : 4);     /* the map: the still one, an IHU 3.0, the faster units */
+    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_ahead > 1 ? s->conf.map_ahead : 1 : 4);
     pb_int(&w, 3, 0);
     send_pb(s, ch, S_CONFIG, &w);
     if (ch == CH_VIDEO) { s->video_started = 0; s->below_told = 0; send_video_focus(s, 0); }

@@ -18,6 +18,7 @@
  *
  * All on one thread, map.c's, but for plane_check, plane_repair, plane_dare and plane_crash. */
 #include "unit.h"
+#include "strip.h"
 
 enum { W = 640, H = 480, BYTES = W * H * 4 };
 enum { FIRST = 0x1B6, SECOND = 0x1B7, ORDER = 0x27D, PLACE = 0xF0, OURS = 0x20 };      /* the driver's numbers: the two addresses of plane 2; the planes of the second output, four bits each */
@@ -307,13 +308,14 @@ static int open_it(void)
 }
 
 /* ---- the picture ---- */
-static void paint(u8 *to, const cluster_picture *p)    /* the W x H in the middle, point for point */
+static void paint(u8 *to, const cluster_picture *p, int turn)      /* the W x H in the middle, point for point; turn: our card over it */
 {
   static u32 line[W] __attribute__((aligned(64)));     /* the memory is slow to write in small pieces */
   int left = ((p->w - W) / 2) & ~1, top = ((p->h - H) / 2) & ~1;
   for (int r = 0; r < H; r++, to += W * 4) {
     int c = (top + r) / 2 * p->uv_row + left / 2;
     row_to_bgra(line, p->y + (top + r) * p->y_row + left, p->u + c, p->v + c, W);
+    if (turn) strip_row(r, line, 0, W);
     copy_fast(to, line, sizeof line);
   }
 }
@@ -325,7 +327,7 @@ static int give_up(const char *why, u32 a, u32 b)
   return 0;
 }
 
-int plane_draw(const cluster_picture *p)               /* 0: it does not work, now and until plane_forget */
+int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, now and until plane_forget */
 {
   u32 a = 0, b = 0, order = 0, t = GetTickCount();
   if (hold || state < 0) return 0;
@@ -337,7 +339,7 @@ int plane_draw(const cluster_picture *p)               /* 0: it does not work, n
     t = GetTickCount();
   }
   if (frames && t - last_at < REST) Sleep(REST - (t - last_at));      /* the other buffer may be on the display still */
-  paint(mem[next], p);
+  paint(mem[next], p, turn);
   /* only now, so that next to nothing can happen between this look and the change */
   if (!read_register(FIRST, &a) || !read_register(SECOND, &b) || !read_register(ORDER, &order)) return give_up("the display's driver does not answer", GetLastError(), 0);
   if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */
