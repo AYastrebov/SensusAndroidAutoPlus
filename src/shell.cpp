@@ -170,7 +170,7 @@ public:
     case 2: session_show(); return;
     case 3: g_set.resolution = v; break;
     case 4: g_set.fps = v; break;
-    case 5: g_set.size = v; break;
+    case 5: g_set.size = v; g_set.dpi = 0; break;
     case 6: g_set.night = v; break;
     case 7: g_set.mic = v; break;
     case 8: g_set.wireless = v; break;
@@ -178,6 +178,7 @@ public:
     case 11: g_set.display = v; break;
     case 12: g_set.map = v; if (v == MAP_LIVE) plane_dare(); break;
     case 14: g_set.full = v; break;
+    case 15: if (v < 60 || v > 400) return; g_set.dpi = v; break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
     default: return;
@@ -404,7 +405,7 @@ private:
   void showSettings()
   {
     told_size = g_set.resolution;
-    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
+    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
     set("version", APP_VERSION);
   }
 

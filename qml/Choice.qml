@@ -10,6 +10,8 @@ Card {
     property bool flip: false
     property int now: 0
     property int what: 0
+    property bool own: false                       // true: the page itself sees to what is chosen
+    signal picked(int value)
     height: 62
     Text { x: 24; height: parent.height - (me.hint === "" ? 0 : 24); verticalAlignment: Text.AlignVCenter; text: me.name; color: plane.ink; font.pixelSize: 26 }
     Text { x: 24; y: 35; text: me.hint; color: plane.soft; font.pixelSize: 19 }
@@ -24,7 +26,7 @@ Card {
                 x: index * 420 / me.values.length; width: 420 / me.values.length; height: 54; radius: 27
                 color: used ? plane.chosen : area.pressed ? plane.raised : "transparent"
                 Text { anchors.centerIn: parent; text: me.texts[index]; color: parent.used ? plane.overChosen : plane.soft; font.pixelSize: 22 }
-                MouseArea { id: area; anchors.fill: parent; onClicked: plane.command(me.what, me.values[index]) }
+                MouseArea { id: area; anchors.fill: parent; onClicked: { if (me.own) me.picked(me.values[index]); else plane.command(me.what, me.values[index]); } }
             }
         }
     }

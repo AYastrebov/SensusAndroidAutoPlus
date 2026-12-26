@@ -85,6 +85,7 @@ def tap(x, y): QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, QPoint(x, y)
 
 def find(label, item=None):
     """the middle of a text on the page"""
+    if item is None: view.grabWindow()                 # a row gets its place when it is drawn
     item = item or root
     for c in item.childItems():
         if not c.isVisible(): continue
@@ -101,10 +102,28 @@ check("the bar opens the settings", leaf(1) == 1); shot("2-settings")
 from PySide6.QtCore import QObject  # noqa: E402
 rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("all of them are above the bar", low <= 56 + 856 - 100, low)
 
-for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Dark", (6, 2)), ("Cable only", (8, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2))):
+for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Dark", (6, 2)), ("Cable only", (8, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2))):
     commands.clear(); at = find(label)
     if at: tap(*at)
     check("the button \"%s\"" % label, commands == [want], (at, commands))
+ask = lambda: root.property("asking")
+commands.clear(); tap(*find("Large")); check("another size, no phone there: no question", commands == [(5, 125)] and ask() == 0, (commands, ask())); put(size=125)
+commands.clear(); tap(*find("Large")); check("the same again: nothing", not commands and ask() == 0, commands)
+tap(*find("DPI ...")); shot("2-settings-dpi"); check("the size in dpi starts where it is", ask() == 1 and root.property("dpiNew") == 168 and not commands, root.property("dpiNew"))
+for label in ("-10", "-1", "+1", "+10", "+10"): tap(*find(label))
+check("up and down", root.property("dpiNew") == 178, root.property("dpiNew"))
+tap(10 + 374, 56 + 20); check("a tap beside it closes it, nothing is changed", ask() == 0 and not commands, commands)
+tap(*find("DPI ..."))
+for i in range(30): tap(*find("+10"))
+check("not above 400", root.property("dpiNew") == 400)
+for i in range(40): tap(*find("-10"))
+check("not below 60", root.property("dpiNew") == 60); tap(*find("+10")); tap(384, 484); check("a tap on it does not close it", ask() == 1)
+tap(*find("Use this size")); check("used", commands == [(15, 70)] and ask() == 0, commands); put(dpi=70); check("and shown", find("70 dpi") is not None)
+put(connected=1); commands.clear(); tap(*find("Normal")); shot("2-settings-reconnect"); check("with a phone: the question", commands == [(5, 100)] and ask() == 2 and find("Reconnect the phone now?") is not None, (commands, ask()))
+tap(*find("Later")); check("later: nothing more", commands == [(5, 100)] and ask() == 0 and root.property("leaf") == 1, commands); put(dpi=0, size=100)
+commands.clear(); tap(*find("DPI ...")); tap(*find("+1")); tap(*find("Use this size")); check("after the dpi too", commands == [(15, 135)] and ask() == 2, commands)
+put(pages=1); commands.clear(); tap(*find("Reconnect now")); check("now: connected anew, and the pages make room for the picture", commands == [(1, 0), (13, 0)] and ask() == 0 and root.property("leaf") == 0, commands)
+put(pages=0, connected=0); check("the settings again", leaf(1) == 1)
 commands.clear(); f = root.findChild(QObject, "flip7"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); put(mic=0); tap(int(c.x()), int(c.y())); shot("2-settings-off"); put(mic=1)
 check("the microphone's switch: off, and on again", commands == [(7, 0), (7, 1)], commands)
 commands.clear(); f = root.findChild(QObject, "flip14"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); check("the switch for full screen by itself", commands == [(14, 0)], commands)

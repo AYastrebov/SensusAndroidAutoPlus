@@ -46,6 +46,18 @@ Item {
     property int resolution: 720
     property int fps: 30
     property int size: 100
+    property int dpi: 0                            // a size of the user's own, 0: as "size" says
+    property int dpiNormal: 134                    // what size 100 is in dpi
+    property int dpiNew: 0
+    property int asking: 0                         // a question over the settings, 1: how many dpi, 2: connect the phone anew?
+    function pickSize(v) {
+        if (v === 0) { dpiNew = dpi > 0 ? dpi : Math.round(dpiNormal * size / 100); asking = 1; }
+        else if (dpi > 0 || v !== size) { command(5, v); askAnew(); }
+    }
+    function pickDpi() { if (dpiNew !== dpi) { command(15, dpiNew); askAnew(); } else asking = 0; }
+    function askAnew() { asking = connected ? 2 : 0; }      // the phone is told the size once, at the start
+    function connectAnew() { asking = 0; leaf = 0; command(1, 0); if (pages) command(13, 0); }
+    function step(n) { dpiNew = Math.max(60, Math.min(400, dpiNew + n)); }
     property int night0: 0                         // the colours of Android Auto itself, not of these pages
     property int mic: 1
     property int wireless: 1
@@ -55,7 +67,7 @@ Item {
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
@@ -66,7 +78,9 @@ Item {
     function openPhone() { if (pages) command(13, 0); else command(2, 0); }
     function openFull() { if (stage === 6 && projecting === 0 && pages === 0) command(2, 0); fullScreenAsked(); }      // left in the phone's menu: back to it at once
     onStageChanged: { if (stage < 7) got = stage; }
-    onConnectedChanged: { if (!connected) got = 0; }
+    onConnectedChanged: { if (!connected) { got = 0; if (asking === 2) asking = 0; } }
+    onLeafChanged: asking = 0
+    onFullChanged: asking = 0
     onShowingChanged: { if (showing) leaf = 0; }
 
     // ---- the colours, by the role they play: Material Design 3, dark, as SPAppstore ----
@@ -264,7 +278,7 @@ Item {
             Choice { width: parent.width; name: "Connect by"; values: [0, 1]; texts: ["Cable only", "Cable or Wi-Fi"]; now: plane.wireless; what: 8 }
             Choice { width: parent.width; name: "Picture"; hint: "Lower is lighter"; values: [480, 720, 1080]; texts: ["480p", "720p", "1080p"]; now: plane.resolution; what: 3 }
             Choice { width: parent.width; name: "Per second"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; what: 4 }
-            Choice { width: parent.width; name: "Size"; values: [80, 100, 125]; texts: ["Small", "Normal", "Large"]; now: plane.size; what: 5 }
+            Choice { width: parent.width; name: "Size"; values: [80, 100, 125, 0]; texts: ["Small", "Normal", "Large", plane.dpi > 0 ? plane.dpi + " dpi" : "DPI ..."]; now: plane.dpi > 0 ? 0 : plane.size; own: true; onPicked: plane.pickSize(value) }
             Choice { width: parent.width; name: "Colours"; hint: "Of Android Auto itself"; values: [0, 1, 2]; texts: ["As the car", "Light", "Dark"]; now: plane.night0; what: 6 }
             Choice { width: parent.width; name: "Microphone"; flip: true; now: plane.mic; what: 7 }
             Choice { width: parent.width; name: "Full screen by itself"; hint: "Also when the car starts"; flip: true; now: plane.fullScreen; what: 14 }
@@ -304,6 +318,40 @@ Item {
                     Image { x: (parent.width - width) / 2; y: 15; width: 40; height: 40; smooth: true; source: "icons/" + modelData + ".png" }
                     Text { y: 65; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: ["Home", "Settings", "Log"][index]; font.pixelSize: 20; font.bold: plane.leaf === index; color: plane.leaf === index ? plane.ink : plane.soft }
                     MouseArea { anchors.fill: parent; onPressed: page.touched = index; onReleased: page.touched = -1; onCanceled: page.touched = -1; onClicked: { plane.leaf = index; if (index === 0 && plane.stage !== 6 && plane.pages) plane.command(13, 0); } }
+                }
+            }
+        }
+    }
+
+    // ---- a question over all of it ----
+    Item {
+        visible: page.visible && plane.asking > 0
+        x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
+        Rectangle { anchors.fill: parent; color: "black"; opacity: 0.6 }
+        MouseArea { objectName: "beside"; anchors.fill: parent; onClicked: plane.asking = 0 }
+        Rectangle {
+            anchors.centerIn: parent
+            width: 660; height: words.height + 56; radius: 28; color: plane.raised
+            MouseArea { anchors.fill: parent }     // a finger between the buttons does not close it
+            Column {
+                id: words
+                x: 28; y: 28; width: parent.width - 56; spacing: 24
+                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 1 ? "Size in dpi" : "Reconnect the phone now?" }
+                Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 25
+                       text: plane.asking === 1 ? "A higher number makes everything larger. Normal is " + plane.dpiNormal + " with the picture you have set."
+                           : "The new size is saved, but you will not see it until the phone has disconnected and connected again. That takes a few seconds, and its music stops meanwhile." }
+                Row {
+                    visible: plane.asking === 1; spacing: 12
+                    Press { width: 104; label: "-10"; onHit: plane.step(-10) }
+                    Press { width: 104; label: "-1"; onHit: plane.step(-1) }
+                    Text { width: 140; height: 76; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: plane.dpiNew; color: plane.ink; font.pixelSize: 46 }
+                    Press { width: 104; label: "+1"; onHit: plane.step(1) }
+                    Press { width: 104; label: "+10"; onHit: plane.step(10) }
+                }
+                Row {
+                    spacing: 16
+                    Press { width: 294; label: plane.asking === 1 ? "Cancel" : "Later"; onHit: plane.asking = 0 }
+                    Press { width: 294; strong: true; label: plane.asking === 1 ? "Use this size" : "Reconnect now"; onHit: { if (plane.asking === 1) plane.pickDpi(); else plane.connectAnew(); } }
                 }
             }
         }

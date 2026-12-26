@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..27> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..29> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -220,6 +220,7 @@ class Usb:                                             # aoap.dll and the bus, a
     enum_at, delete_at, disable_at, deleted, results, known_first = 0, 0, 0, 0, [], 0
     timeout, size, resets, accessory_resets, stock = 60000, 0x4000, 0, 0, False
     refuses, deaf, back_at = False, False, 0
+    beside = None                                      # a phone in the other socket, DUM3:, which the driver does not care for: a reset does nothing
 
 
 class Air:                                             # the Wi-Fi network: what the phone's address answers
@@ -365,7 +366,7 @@ def on_call(_uc, at, _size, _):
         elif name in ("VDP1:", "CPM1:"): r = handle(name) if unit30 and unit30.open(name) else 0xFFFFFFFF; last_error = 0 if r != 0xFFFFFFFF else 55
         elif name.startswith("DUM"):
             there = name == "DUM%d:" % Usb.place and Usb.there and not Usb.connected and not Usb.back_at and not Usb.enum_at
-            r = handle("dum") if there else 0xFFFFFFFF; last_error = 0 if there else 55
+            r = handle("dum") if there else handle("beside") if name == "DUM3:" and Usb.beside else 0xFFFFFFFF; last_error = 0 if r != 0xFFFFFFFF else 55
         else:
             p = real(name)
             try: r = handle(open(p, "rb" if not w else "r+b" if how == 4 and os.path.exists(p) else "w+b"))
@@ -719,11 +720,12 @@ def attach():
 
 def aoa_control(_h, code, inp, _n, out, out_n, got):
     global last_error
-    if files[_h] == "dum":
+    if files[_h] in ("dum", "beside"):
         if code == 0x0022200C:
-            assert out_n == 0x352; vid, pid, serial = Usb.ident; b = bytearray(0x352); b[0x42:0x46] = struct.pack("<HH", vid, pid); b[0x4C] = 1
+            assert out_n == 0x352; vid, pid, serial = Usb.ident if files[_h] == "dum" else Usb.beside; b = bytearray(0x352); b[0x42:0x46] = struct.pack("<HH", vid, pid); b[0x4C] = 1
             b[0x252:0x252 + 2 * len(serial)] = serial.encode("utf-16le"); uc.mem_write(out, bytes(b)); w32(got, 0x352)
-        elif code == 0x00222008: assert u32(inp) == 1 and _n == 4; Usb.resets += 1; bus_reset()
+        elif code == 0x00222008: assert u32(inp) == 1 and _n == 4; Usb.resets += 1; bus_reset() if files[_h] == "dum" else None
+        elif code == 0x00222004: assert out_n == 0x40; wput(out, "02&01" if files[_h] == "dum" else "03&01")
         else: raise AssertionError(hex(code))
         return 1
     if code == 0x80002008:
@@ -1608,6 +1610,31 @@ def story_27():
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w").write("small_layout = 0\r\n"); start(); place(4); advance(2500)
     p = new_phone(); plug(p); assert session(p); p.message(1, 0x8001, pb((1, 1), (2, 0))); advance(300); place(3); advance(700)
     check("not asked, and shown over the whole width", not [1 for c, _, k, m in p.got if (c, k) == (1, 0x8009)] and drawn.get("at") == (8, 1024 - 499 - 397, 748, 397), drawn.get("at"))
+
+
+def story_28():
+    """a size in dpi, and the phone connected anew from the question after it"""
+    start(); place(4); advance(2500); check("normal is 134 dpi at 720p", (props["dpiNormal"], props["dpi"]) == (134, 0), props.get("dpiNormal"))
+    p = new_phone(); plug(p); assert session(p); dpi = lambda p: dict(unpb(one(p.services[1][1], 4)))[5]; check("the phone is told it", dpi(p) == 134, dpi(p))
+    emit("command(int,int)", 13, 1); emit("command(int,int)", 15, 173); advance(600)
+    check("kept, and the page knows", "dpi = 173" in open(os.path.join(DATA, "settings.txt")).read() and props["dpi"] == 173 and Usb.phone is p)
+    emit("command(int,int)", 1, 0); emit("command(int,int)", 13, 0); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); check("connected anew, out of a running session", ok and session(Usb.phone)); q = Usb.phone
+    check("with the new size, and the picture is there without another tap", dpi(q) == 173 and props["pages"] == 0 and until(lambda: props["projecting"] == 1, 5000), dpi(q))
+    emit("command(int,int)", 3, 1080); advance(300); check("normal follows the picture", props["dpiNormal"] == 201, props["dpiNormal"])
+    emit("command(int,int)", 15, 9000); emit("command(int,int)", 5, 125); advance(300); t = open(os.path.join(DATA, "settings.txt")).read(); check("a size from the list ends it", "dpi = 0" in t and "size = 125" in t and props["dpi"] == 0, t)
+
+
+def story_29():
+    """a phone in the socket that the car has not meant for Android Auto, and another way beside it, as in the car on 26 December"""
+    Usb.stock = True; Usb.place = 5; start(); place(4); advance(2500); Usb.beside = (0x22D9, 0x2764, "CABLE1"); advance(16500)
+    check("no answer: the screen names the socket", "another USB socket" in props["detail"], props.get("detail")); check("and the log", "has not even asked it" in the_log() and "socket 03&01" in the_log())
+    ok = until(lambda: props["head"].startswith("The phone does not switch"), 90000); check("at last it says so", ok and "another USB socket" in props["detail"], props["detail"])
+    p = new_phone(); plug(p); t = now; ok = until(lambda: Usb.connected, 30000); check("another one beside it is taken, after %.0f s" % ((now - t) / 1000), ok and now - t < 9000 and session(p))
+    unplug(); advance(4000); check("and when that has gone, the first is looked at again", "another USB socket" in props["detail"] or "moment" in props["detail"] or "Asking" in props["detail"], props["detail"])
+    until(lambda: props["head"].startswith("The phone does not switch"), 90000); p = new_phone(); Usb.beside = None; advance(900); Usb.place = 1; plug(p, "CABLE1", 0x22D9); Usb.ident = (0x22D9, 0x2764, "CABLE1")
+    t = now; ok = until(lambda: Usb.connected, 30000); check("the same phone moved to the right socket within a second or two: %.0f s" % ((now - t) / 1000), ok and session(p), props["detail"])
+    unplug(); advance(4000); n = Usb.resets; Usb.beside = (0x22D9, 0x2764, "CABLE2"); p = new_phone(); Usb.place = 5; plug(p, "NEW1"); ok = until(lambda: Usb.connected, 60000); check("both at once, the mute one first: the other after one try", ok and Usb.resets - n == 2 and session(p), Usb.resets - n)
+    check("no serial number in the log", "CABLE" not in the_log() and "NEW1" not in the_log())
 
 
 started = time.time()

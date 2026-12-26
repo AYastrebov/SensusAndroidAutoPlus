@@ -52,6 +52,7 @@ typedef struct {
   int portrait;                                        /* 1: an upright picture is asked for, 720x1280, of which more fits this screen. Not tried in a car */
   int small_layout;                                    /* 1: the phone is asked to lay itself out for the small view */
   int full;                                            /* 1: full screen by itself when it is opened and when the car starts */
+  int dpi;                                             /* what the phone is told, whatever the picture is; 0: as size says */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -80,6 +81,7 @@ int session_crossed(void);                             /* 1: before the session 
 int session_silent(void);                              /* 1: over Wi-Fi it took the connection and never answered */
 int session_built_in(void);                            /* 1: the built-in certificate is in use, 0: your own from a stick */
 void session_smaller(void);                            /* the decoder cannot do it at this size: 480p from now on, and once more */
+int session_dpi_normal(void);                         /* what size 100 % is in dpi, with the picture that is set */
 void session_open(int wireless);                             /* a phone is at the other end */
 void session_feed(const u8 *p, u32 n);
 int session_out(u8 *p, int cap);

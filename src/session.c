@@ -171,12 +171,10 @@ void session_start(void)
   if (!core) LOGE("[session] no memory");
 }
 
-void session_open(int wireless)
+/* the picture the phone is asked for, and the part of it that is shown */
+static void shape(int *pw, int *ph, int *uw, int *uh)
 {
-  static aa_config c;
-  int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280;
-  touch_stack(40);
-  by_air = wireless; silent = 0;
+  int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280, used_w, used_h;
   if (g_set.portrait && h != 480) {                    /* 480 lines are what is left when nothing else works: always lying */
     w = 720; h = 1280;
     used_w = w;
@@ -187,12 +185,29 @@ void session_open(int wireless)
     used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
     if (used_w > w) used_w = w;
   }
+  *pw = w; *ph = h; *uw = used_w; *uh = used_h;
+}
+
+int session_dpi_normal(void)
+{
+  int w, h, uw, uh;
+  shape(&w, &h, &uw, &uh);
+  return 160 * uw / g_set.full_w;
+}
+
+void session_open(int wireless)
+{
+  static aa_config c;
+  int w, h;
+  touch_stack(40);
+  by_air = wireless; silent = 0;
+  shape(&w, &h, &used_w, &used_h);
   memset(&c, 0, sizeof c);
   c.width = w; c.height = h; c.fps = g_set.fps;
   c.margin_w = w - used_w; c.margin_h = h - used_h;
   part_h = used_h * part / 10000 & ~1;
   crop_x = c.margin_w / 2; crop_y = c.margin_h / 2;
-  c.dpi = 160 * used_w * g_set.size / (g_set.full_w * 100);
+  c.dpi = g_set.dpi ? g_set.dpi : 160 * used_w * g_set.size / (g_set.full_w * 100);
   c.touch_w = used_w; c.touch_h = used_h;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
