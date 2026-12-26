@@ -16,7 +16,7 @@ static int streams(int ch) { return ch == CH_VIDEO || ch == CH_MAP || (ch >= CH_
 enum { M_VERSION = 1, M_VERSION_ANSWER, M_TLS, M_AUTH, M_DISCOVER, M_SERVICES, M_OPEN, M_OPENED, M_CLOSE, M_PING = 11, M_PONG, M_NAV_ASK, M_NAV_FOCUS,
        M_BYE, M_BYE_ANSWER, M_VOICE, M_AUDIO_ASK, M_AUDIO_FOCUS };
 /* sound, pictures, microphone */
-enum { S_DATA = 0, S_CONFIG_DATA = 1, S_SETUP = 0x8000, S_START, S_STOP, S_CONFIG, S_ACK, S_MIC_ASK, S_MIC_ANSWER, S_VIDEO_ASK, S_VIDEO_FOCUS, S_THEME = 0x8011, S_THEME_ANSWER };
+enum { S_DATA = 0, S_CONFIG_DATA = 1, S_SETUP = 0x8000, S_START, S_STOP, S_CONFIG, S_ACK, S_MIC_ASK, S_MIC_ANSWER, S_VIDEO_ASK, S_VIDEO_FOCUS, S_LAYOUT, S_LAYOUT_PHONE, S_THEME = 0x8011, S_THEME_ANSWER };
 enum { I_REPORT = 0x8001, I_BIND, I_BOUND };
 enum { X_ASK = 0x8001, X_ANSWER, X_BATCH };            /* sensors */
 enum { SENSOR_NIGHT = 10, SENSOR_DRIVING = 13 };
@@ -26,9 +26,9 @@ static const char *message_name(int ch, int control, int id)
   static const char *const c[] = { "?", "version", "version answer", "TLS", "authentication", "service discovery", "services", "open channel", "channel opened", "close channel",
     "?", "ping", "ping answer", "navigation focus wanted", "navigation focus", "goodbye", "goodbye answer", "voice session", "sound focus wanted", "sound focus",
     "car devices wanted", "car devices", "user switch", "battery", "calls possible", "user switch answer", "services update" };
-  static const char *const m[] = { "setup", "start", "stop", "config", "ack", "microphone wanted", "microphone answer", "screen wanted", "screen focus" };
+  static const char *const m[] = { "setup", "start", "stop", "config", "ack", "microphone wanted", "microphone answer", "screen wanted", "screen focus", "layout", "the phone's layout" };
   if (ch == CH_CONTROL || control) return id < (int)(sizeof c / sizeof *c) ? c[id] : id == 0xFF ? "UNEXPECTED MESSAGE" : id == 0xFFFF ? "FRAMING ERROR" : "?";
-  if (streams(ch)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x8009 ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
+  if (streams(ch)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x800B ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
   if (ch == CH_INPUT || ch == CH_MAP_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
   if (ch == CH_SENSOR) return id == X_ASK ? "sensor wanted" : id == X_ANSWER ? "sensor answer" : id == X_BATCH ? "sensor values" : "?";
   return "";
@@ -59,6 +59,8 @@ struct aa {
   /* the channels */
   int session[CHANNELS];
   int map_on, map_set, map_told;                       /* wanted; the phone has set it up; what it was told: 1 the map is seen, 0 it is not */
+  int below, below_told, layout_trouble;               /* aa_layout */
+  u32 layout_at;
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
   int focus_wanted; u32 focus_at;
@@ -88,6 +90,10 @@ static void set_stage(aa *s, int stage, const char *why)
   if (s->stage == stage) return;
   u32 now = s->host.ms(s->host.ctx);
   say(s, stage == AA_FAILED ? AA_ERROR : AA_INFO, "[aa] stage: %s -> %s after %u ms%s%s", stage_name[s->stage], stage_name[stage], now - s->stage_at, why ? ": " : "", why ? why : "");
+  if (stage >= AA_ENDED && s->layout_at) {             /* twice an end right after it: this phone does not bear it */
+    if (now - s->layout_at < 3000 && s->layout_trouble < 2 && ++s->layout_trouble == 2) say(s, AA_ERROR, "[aa] the phone went twice after a new layout: it is not sent one again");
+    s->layout_at = 0;
+  }
   s->stage = stage; s->stage_at = now;
   if (stage == AA_ENDED || stage == AA_FAILED) { s->first = s->last = 0; }
   s->host.event(s->host.ctx, AA_EV_STAGE, stage, 0, why ? why : "");
@@ -402,6 +408,24 @@ static void send_video_focus(aa *s, int by_itself)
   pb_int(&w, 1, s->video_focus ? 1 : 2); pb_int(&w, 2, by_itself);
   send_pb(s, CH_VIDEO, S_VIDEO_FOCUS, &w);
 }
+/* The margins of the running picture anew, each edge for itself (the first field of what the phone calls additional video config).
+ * Size and dpi of the picture stay. From the notes on Android Auto 17.3 in mrmees' open-android-auto: the phone lays itself out anew. No answer comes. */
+static void send_layout(aa *s)
+{
+  u8 b[40], b2[32], b3[24]; pbw w, u, m;
+  const aa_config *c = &s->conf;
+  if (s->video_started != 1 || s->below == s->below_told || s->layout_trouble >= 2) return;
+  int top = c->margin_h / 2, left = c->margin_w / 2;
+  pb_init(&m, b3, sizeof b3);
+  pb_int(&m, 1, top); pb_int(&m, 2, c->margin_h - top + s->below); pb_int(&m, 3, left); pb_int(&m, 4, c->margin_w - left);
+  pb_init(&u, b2, sizeof b2); pb_sub(&u, 1, &m);
+  pb_init(&w, b, sizeof b); pb_sub(&w, 1, &u);
+  send_pb(s, CH_VIDEO, S_LAYOUT, &w);
+  s->below_told = s->below; s->layout_at = s->host.ms(s->host.ctx) | 1;
+  say(s, AA_INFO, "[aa] a new layout for the phone: %d lines less at the bottom", s->below);
+}
+void aa_layout(aa *s, int below) { s->below = below; if (live(s)) send_layout(s); }
+
 void aa_video_focus(aa *s, int ours)
 {
   if (s->video_focus == ours) return;
@@ -464,14 +488,14 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
     pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_w > AA_MAP_H ? 2 : 1 : 4);
     pb_int(&w, 3, 0);
     send_pb(s, ch, S_CONFIG, &w);
-    if (ch == CH_VIDEO) { s->video_started = 0; send_video_focus(s, 0); }
+    if (ch == CH_VIDEO) { s->video_started = 0; s->below_told = 0; send_video_focus(s, 0); }
     if (ch == CH_MAP) { s->map_set = 1; s->map_told = -1; map_focus(s); return; }
     if (s->stage == AA_CHANNELS) set_stage(s, AA_RUNNING, 0);
     return;
   case S_START:
     s->session[ch] = (int)pb_get(p, n, 1, 0);
     say(s, AA_INFO, "[aa] %s: start, session %d, setting %d", channel_name[ch], s->session[ch], (int)pb_get(p, n, 2, 0));
-    if (ch == CH_VIDEO) { s->video_started = 1; event(s, AA_EV_VIDEO, 1, 0, 0); }
+    if (ch == CH_VIDEO) { s->video_started = 1; event(s, AA_EV_VIDEO, 1, 0, 0); send_layout(s); }
     else if (ch == CH_MAP) event(s, AA_EV_MAP, 1, 0, 0);
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 1, 0);
     return;
@@ -753,6 +777,7 @@ void aa_start(aa *s, const aa_config *c)
   s->conf = *c;
   s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1;
+  s->below = s->below_told = 0; s->layout_at = 0;
   s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);

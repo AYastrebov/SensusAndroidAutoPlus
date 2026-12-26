@@ -268,24 +268,29 @@ public:
     show();
   }
 
-  /* The phone's picture: in full screen, all of the place; in the small view the same picture made smaller, as high as
-   * what is free there, in the middle, with a button of the page on each side. Otherwise the phone is told that the
-   * screen is not its own. */
+  /* The phone's picture: in full screen, all of the place. In the small view all that is free there, at the same scale: the upper part of
+   * the picture, into which the phone is asked to fit itself (session_part), and two buttons of the page on it, at the top right.
+   * Otherwise the phone is told that the screen is not its own. */
   void show()
   {
     bool small = last.layoutState == 3, open = (small || last.layoutState == 4) && !pages;
-    int on = open && said.projecting && !said.video_bad, x = last.x, y = last.y, w = last.width, h = last.height;
+    int on = open && said.projecting && !said.video_bad, x = last.x, y = last.y, w = last.width, h = last.height, part = 10000;
+    const int knob = 76, edge = 12;
     if (small) {
-      const int side = 112;                            /* a button and its margins */
       y = top; h = last.y + last.height - top;
-      w = h * g_set.full_w / g_set.full_h;
-      if (w > last.width - 2 * side) { w = last.width - 2 * side; h = w * g_set.full_h / g_set.full_w; y += (last.y + last.height - top - h) / 2; }
-      x += (last.width - w) / 2;
-      if (w < 100 || h < 100) on = 0;                  /* no room */
+      if (w < 300 || h < 150) on = 0;                  /* no room */
+      else {
+        part = g_set.full_w * h * 100 / g_set.full_h * 100 / w;
+        if (part > 10000) { part = 10000; h = w * g_set.full_h / g_set.full_w; }
+      }
     }
     set("viewX", x); set("viewY", y); set("viewWidth", w); set("viewHeight", h);
+    int ky = y + edge, fx = x + w - edge - knob, gx = fx - edge - knob;
+    set("knobSize", knob); set("knobY", ky); set("fullX", fx); set("gearX", gx);
+    if (open) session_part(part);
     session_screen(open);
-    if (on) screen_place(x, y, w, h); else screen_place(0, 0, 0, 0);
+    if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1); else screen_holes(0, 0, 0, 0, 0);
+    if (on) screen_place(x, y, w, h, part); else screen_place(0, 0, 0, 0, 10000);
     if (small != smaller) { smaller = small; if (on) { LOG("[view] the phone's picture is now %dx%d at %d,%d", w, h, x, y); view->quickWindow()->update(); } }
     if (on != shown) { shown = on; LOG("[view] the phone's picture is %s", on ? "on the screen" : "not shown"); view->quickWindow()->update(); }
   }

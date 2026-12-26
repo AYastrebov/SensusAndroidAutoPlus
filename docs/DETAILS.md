@@ -53,8 +53,8 @@ instead, when no route runs. If the app ends while the live map is starting, it 
 - When the phone draws nothing, the live map is switched off or the phone is gone, the place is wiped, and the navigation's map is back when it draws next.
 
 ## The small view
-Made small, the app goes on showing Android Auto: the same picture, smaller, and it takes touches there too. The gear on its left opens the settings (*Open Android Auto* leads back), the button on
-its right makes it full screen. The picture is as high as what the car leaves free there. When the app is not on the screen at all, the phone stops sending pictures.
+Made small, the app goes on showing Android Auto over the whole width, at the same scale as in full screen, and it takes touches there too. The two buttons at its top right open the settings
+(*Open Android Auto* leads back) and make it full screen. The phone is asked to lay itself out for the smaller place; one that does not do it shows the upper part of its picture there. In the log, `[session] small view` says which. When the app is not on the screen at all, the phone stops sending pictures.
 
 **Full screen by itself** (*Settings*, on by default): the app goes to full screen a second after it is opened. When the car starts it, the unit puts it on the home screen collapsed and may take
 full screen back while it is still starting; then the app asks again, a few times at most, until it stays or you touch something in the small view. Off, it opens as the car opens it.
@@ -71,7 +71,7 @@ folder named `AAProdigy`; the app takes them over and they override the built-in
 `AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
 720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `wireless` 0/1, `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (if the phone is not
 the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; it does not work with a unit that has none), `take_over` 0/1 (0: never switch the phone over ourselves), `guidance_over_radio` 0/1,
-`pictures_ahead` 1-10, `protocol` 1-7 (version 1.x), `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1
+`pictures_ahead` 1-10, `protocol` 1-7 (version 1.x), `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs
 `\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share, and a copy in `AAProdigy` on any USB stick. No names, numbers, titles,

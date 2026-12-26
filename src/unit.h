@@ -50,6 +50,7 @@ typedef struct {
   int protocol;                                        /* version 1.x is asked for */
   char bluetooth[20], phone_address[20];
   int portrait;                                        /* 1: an upright picture is asked for, 720x1280, of which more fits this screen. Not tried in a car */
+  int small_layout;                                    /* 1: the phone is asked to lay itself out for the small view */
   int full;                                            /* 1: full screen by itself when it is opened and when the car starts */
 } settings;
 extern settings g_set;
@@ -102,6 +103,7 @@ void session_map_done(int frames);
 int session_map_wide(void);                            /* 1: the phone was offered the live map's size */
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 void session_screen(int ours);                         /* the picture can be seen */
+void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
 typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, sign, guiding, playing;
@@ -129,7 +131,9 @@ const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);
 
 /* ---- screen.c ---- */
 int screen_start(void);
-void screen_place(int x, int y, int w, int h);
+void screen_place(int x, int y, int w, int h, int part);     /* part: as session_part */
+void screen_holes(int x1, int y1, int x2, int y2, int r);   /* two round holes in it, through which the buttons of the page are seen; r 0: none */
+int video_brightest(int from, int to);                 /* in these lines of the newest picture, 0 to 255; -1: there is none */
 void screen_draw(void);
 extern volatile unsigned screen_drawn;
 

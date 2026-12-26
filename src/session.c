@@ -6,7 +6,8 @@ static aa *core;
 static lock lk, ui_lk;
 static ui_state ui;
 static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
-static u32 stats_at, started_at;
+static int part = 10000, part_h, look;                 /* session_part; the lines shown; look: tell the log whether the phone took the new layout */
+static u32 stats_at, started_at, part_at;
 static aa_counts before;
 
 /* ---- what the screen shows ---- */
@@ -189,6 +190,7 @@ void session_open(int wireless)
   memset(&c, 0, sizeof c);
   c.width = w; c.height = h; c.fps = g_set.fps;
   c.margin_w = w - used_w; c.margin_h = h - used_h;
+  part_h = used_h * part / 10000 & ~1;
   crop_x = c.margin_w / 2; crop_y = c.margin_h / 2;
   c.dpi = 160 * used_w * g_set.size / (g_set.full_w * 100);
   c.touch_w = used_w; c.touch_h = used_h;
@@ -213,6 +215,8 @@ void session_open(int wireless)
   aa_driving(core, restricted ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE);
   aa_night(core, at_night);
   aa_video_focus(core, on_screen);
+  if (g_set.small_layout) aa_layout(core, used_h - part_h);
+  part_at = started_at; look = part_h < used_h ? 2 : 0;
   lock_out(&lk);
 }
 
@@ -238,6 +242,16 @@ void session_screen(int ours)
   if (ours == on_screen) return;
   on_screen = ours;
   lock_in(&lk); aa_video_focus(core, ours); lock_out(&lk);
+}
+
+void session_part(int p)
+{
+  if (p == part) return;
+  lock_in(&lk);
+  part = p; part_h = used_h * p / 10000 & ~1;
+  if (g_set.small_layout) aa_layout(core, used_h - part_h);
+  part_at = GetTickCount(); look = part_h < used_h ? 2 : 0;
+  lock_out(&lk);
 }
 
 void session_video_again(void)                         /* a decoder that starts anew needs a whole picture: the phone sends one when it gets the screen */
@@ -274,6 +288,10 @@ void session_tick(void)
   u32 now = GetTickCount();
   lock_in(&lk);
   aa_tick(core);
+  if (look && now - part_at >= (look == 2 ? 1500 : 5000) && aa_stage_of(core) == AA_RUNNING) {      /* laid out anew, the phone leaves the hidden part black */
+    int l = video_brightest(part_h + 12, used_h);
+    if (l >= 0) { look--; LOG("[session] small view, %d of %d lines: the phone %s (brightest point below: %d)", part_h, used_h, l < 24 ? "has laid itself out for it" : "still draws below it", l); }
+  }
   if (now - stats_at >= 5000 && aa_stage_of(core) >= AA_TLS) {
     static unsigned decoded, drawn;
     aa_counts c;
@@ -297,7 +315,7 @@ void session_touch(int kind, int id, int x, int y)
   for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;
   if (kind == 0 && at < 0) for (int i = 0; i < FINGERS && at < 0; i++) if (!finger[i].used) { at = i; finger[i].used = 1; finger[i].id = id; }
   if (kind != 3 && at < 0) { lock_out(&lk); return; }
-  if (kind != 3) { finger[at].x = x * used_w / 10000; finger[at].y = y * used_h / 10000; }
+  if (kind != 3) { finger[at].x = x * used_w / 10000; finger[at].y = y * part_h / 10000; }
   if (kind == 2) { lock_out(&lk); return; }            /* told with 3, all of them at once */
   for (int i = 0; i < FINGERS; i++) if (finger[i].used) {
     if (i == at) index = n; else others++;

@@ -12,10 +12,14 @@ Item {
     property int safeWidth: 0
     property int safeHeight: 0
     property int freeY: 0                          // on the home screen a banner of the unit covers what is above
-    property int viewX: 0                          // the phone's picture: the whole place in full screen, the middle of what is free in the small view
+    property int viewX: 0                          // the phone's picture: the whole place, in the small view all that is free
     property int viewY: 0
     property int viewWidth: 0
     property int viewHeight: 0
+    property int knobSize: 76                      // the two buttons on it in the small view; the program leaves holes in the picture for them
+    property int knobY: 0
+    property int gearX: 0
+    property int fullX: 0
     property int layoutState: 0                    // 3: a place on the home screen, 4: full screen
     property int mouseOnly: 0
     property int stage: 0                          // 1 to 6: how far the connection is, 7 ended, 8 failed
@@ -117,13 +121,11 @@ Item {
         }
     }
 
-    // ---- the small view with the phone's picture in it: a button on each side ----
+    // ---- the small view with the phone's picture in it: two buttons on it, at the top right ----
     Item {
         visible: plane.showing && plane.small
-        x: plane.safeX; y: plane.freeY; width: plane.safeWidth; height: plane.safeY + plane.safeHeight - plane.freeY
-        property int side: (width - plane.viewWidth) / 2
-        Knob { objectName: "smallGear"; strong: true; width: 92; height: 92; sign: "settings"; x: (parent.side - width) / 2; anchors.verticalCenter: parent.verticalCenter; onHit: plane.openSettings() }
-        Knob { objectName: "smallFull"; strong: true; width: 92; height: 92; sign: "full"; x: parent.width - (parent.side + width) / 2; anchors.verticalCenter: parent.verticalCenter; onHit: plane.openFull() }
+        Knob { objectName: "smallGear"; strong: true; width: plane.knobSize; height: width; sign: "settings"; x: plane.gearX; y: plane.knobY; onHit: plane.openSettings() }
+        Knob { objectName: "smallFull"; strong: true; width: plane.knobSize; height: width; sign: "full"; x: plane.fullX; y: plane.knobY; onHit: plane.openFull() }
     }
 
     // ---- the small view without it ----

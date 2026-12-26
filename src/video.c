@@ -449,6 +449,16 @@ const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh)
   return r;
 }
 
+int video_brightest(int from, int to)
+{
+  int most = -1;
+  if (!work) return -1;
+  lock_in(&lk);
+  if (newest >= 0 && from >= 0 && to <= pic_h) for (int y = from; y < to; y += 6) for (int x = 3; x < pic_w; x += 6) { int l = picture[newest][y * pic_w + x]; if (l > most) most = l; }
+  lock_out(&lk);
+  return most;
+}
+
 static void threads(void)
 {
   if (work) return;
