@@ -107,7 +107,7 @@ void session_part(int part);                           /* how much of its height
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
 typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, sign, guiding, playing;
-                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120]; } ui_state;
+                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */

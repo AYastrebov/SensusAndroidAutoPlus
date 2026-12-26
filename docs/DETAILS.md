@@ -32,7 +32,9 @@ whether the phone listened.
 
 ## The driver display
 The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
-cover's place: its sign as the picture, and the turn in words, the distance and the road as text ("Left, 350 m"). *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
+cover's place: its sign as the picture, and the turn in words, the distance and the road as text ("Left, 350 m"). With `protocol = 7` in `settings.txt` (see below) the phone
+also tells the lanes at a junction: they are drawn below the sign, those to take in white (easy to read up to about eight; not with *Map on it: Always*, whose map has that place).
+Not tried in a car, nor with a phone that really told lanes. *Settings, Driver display*: *Off*, *Music*, or *+ Turns*;
 it changes at once.
 
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the

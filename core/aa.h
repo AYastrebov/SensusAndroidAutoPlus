@@ -24,7 +24,10 @@ enum aa_event {
   AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m" */
   AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
   AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
-  AA_EV_MAP                                            /* a: 1 the small map starts, 0 it stops */
+  AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */
+  AA_EV_LANES                                          /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
+                                                          straight, then left and right of slight, normal, sharp, U-turn; 0 unknown), and 'A' + this if it is one to take: "4 B1 B".
+                                                          "": none. Only when it changes; an AA_EV_TURN with b 0 ends them too. */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
                AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY,

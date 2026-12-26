@@ -1404,6 +1404,10 @@ def story_16():
     check("other choices do not disturb the map", len(Dim.shown) > n and last()[0][0] == "Left, 350 m" and all(s[2].endswith(".img") for s in Dim.shown[n:]), Dim.shown[-1][1:3])
     p.message(11, 0x8002); state["sent"] = p.acks[11]; advance(5000); check("the phone stops its map: the sign", last()[0][0] == "Left, 350 m" and last()[1].endswith("turn2.png"), last())
     begin(); draw(4000); check("and the map again, when it is back", last()[0][0] == "Left, 350 m" and last()[1].endswith(".img"), last())
+    p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Main Street"))), *((3, pb((1, pb((1, k), (2, k == 4))))) for k in (4, 1)))))); draw(4000)
+    check("lanes, with the map always: the map keeps its place", last()[1].endswith(".img") and colours(image()), last())
+    emit("command(int,int)", 12, 1); draw(1500); check("the map only without a route: the lanes", last()[1].endswith(".bmp"), last())
+    emit("command(int,int)", 12, 2); draw(4000); check("and the map again", last()[1].endswith(".img") and colours(image()), last())
     p.message(9, 0x8003, pb((1, 2))); draw(1500); check("it ends: the map", last()[1].endswith(".img") and colours(image()), last())
     n = len(focus()); p.data(11, 0, b"\0\0\0\1\x41" + rnd.randbytes(3000)); state["sent"] += 1; p.data(11, 0, rnd.randbytes(900)); state["sent"] += 1; advance(1500)
     check("a broken picture: a whole one is asked for", focus()[n:] == [[(1, 2)], [(1, 1)]], focus()[n:]); n = len(Dim.shown); begin(); draw(4000); check("and it goes on, without the cover in between", colours(image()) and all(s[2].endswith(".img") and "map" in s[2] for s in Dim.shown[n:]), [s[2] for s in Dim.shown[n:]])
@@ -1608,6 +1612,30 @@ def story_27():
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w").write("small_layout = 0\r\n"); start(); place(4); advance(2500)
     p = new_phone(); plug(p); assert session(p); p.message(1, 0x8001, pb((1, 1), (2, 0))); advance(300); place(3); advance(700)
     check("not asked, and shown over the whole width", not [1 for c, _, k, m in p.got if (c, k) == (1, 0x8009)] and drawn.get("at") == (8, 1024 - 499 - 397, 748, 397), drawn.get("at"))
+
+
+def story_28():
+    """the lanes, below the sign on the driver display"""
+    last = lambda: Dim.shown[-1][1:3] if Dim.shown else None
+    lane = lambda *d: (3, pb(*((1, pb((1, s), (2, on))) for s, on in d)))
+    ahead = lambda kind, *l: p.message(9, 0x8006, pb((1, pb((1, pb((1, kind))), (2, pb((1, "Main Street"))), *l))))
+    near = lambda c, d: all(abs(a - b) < 14 for a, b in zip(c, d))
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("protocol = 7\r\n")
+    start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
+    p.message(9, 0x8003, pb((1, 1))); ahead(7); advance(1500); check("without lanes: the sign alone", last()[0][1] == "Main Street" and last()[1].endswith("turn2.png"), last())
+    ahead(7, lane((4, 1)), lane((4, 1), (1, 0)), lane((1, 0)), lane((5, 0))); advance(1500); check("with lanes: a picture of its own", last()[1].endswith(".bmp") and 8 <= len(Dim.shown[-1][3]) < 153600, last()); first = last()[1]
+    im = Image.open(io.BytesIO(Dim.shown[-1][3])).convert("RGB"); blue = (80, 80, 248); out = os.environ.get("PICTURE")
+    if out: im.save(out)
+    check("the sign above it", im.size == (200, 200) and near(im.getpixel((0, 0)), blue) and near(im.getpixel((199, 199)), blue) and sum(min(im.getpixel((x, y))) > 200 for x in range(200) for y in range(124)) > 500, im.size)
+    white = lambda a: sum(near(im.getpixel((x, y)), (255, 255, 255)) for x in range(a * 50, a * 50 + 50) for y in range(130, 200)); faint = lambda a: sum(near(im.getpixel((x, y)), (150, 150, 250)) for x in range(a * 50, a * 50 + 50) for y in range(130, 200))
+    check("two lanes to take in white, two that are not, and the other arrow of the second", white(0) > 100 and white(1) > 100 and not white(2) and not white(3) and faint(0) < 20 and min(faint(1), faint(2), faint(3)) > 50, [(white(i), faint(i)) for i in range(4)])
+    n = len(Dim.asked); ahead(7, lane((4, 1)), lane((4, 1), (1, 0)), lane((1, 0)), lane((5, 0))); advance(1500); check("the same again is not sent again", len(Dim.asked) == n)
+    ahead(8, *[lane((9 - i % 9, i % 2)) for i in range(12)]); advance(1500); check("twelve lanes, under another name", last()[1].endswith(".bmp") and last()[1] != first, last())
+    ahead(7, lane((4, 1))); advance(400); told = last()[1]; bytes_of = lambda: open(real(told), "rb").read(); was = bytes_of()
+    ahead(7, lane((5, 1))); advance(220); ahead(7, lane((1, 1))); advance(220); check("two quick changes do not touch the picture the car was given last", last()[1] == told and bytes_of() == was, last())
+    ahead(8); advance(1500); check("past them: the sign alone", last()[1].endswith("turn3.png"), last())
+    ahead(8, lane((5, 1))); advance(1500); p.message(9, 0x8003, pb((1, 2))); advance(1500); p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(1500)
+    check("the next way does not begin with old lanes", last()[1].endswith("turn2.png"), last())
 
 
 started = time.time()
