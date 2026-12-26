@@ -1362,6 +1362,17 @@ def story_17():
     emit("command(int,int)", 7, 1); advance(200); ask(1); advance(1500); check("switched on, it is heard", Car.mic_open and any(p.mic[n:]))
     tell_car(12, 0); advance(300); n = len(p.mic); advance(1000); check("the car takes it: closed at once, silence for the phone", not Car.mic_open and len(p.mic) > n and not any(p.mic[n:]), (Car.mic_open, len(p.mic) - n))
     ask(0); advance(300); ask(1); advance(1500); check("asked anew it is there again", Car.mic_open); ask(0); advance(300); check("and closed", not Car.mic_open)
+    # another source takes the sound, at any moment: it must keep it, though the car would give it back to whoever asks
+    p.message(0, 18, pb((1, 1))); until(lambda: p.last(0, 19)); p.message(4, 0x8001, pb((1, 1), (2, 0)))
+    sent, t0 = 0, now
+    def flow():
+        nonlocal sent
+        while now - t0 > sent * 40: sent += 1; p.data(4, sent * 40000, struct.pack("<3840h", *[3000] * 3840))
+    every.append(flow); advance(1500); kept = []
+    for k in range(50):                                 # we ask for it again once a second: the moments around that
+        tell_car(6, 0); advance(200); tell_car(6, 1); advance(960 + 4 * k); tell_car(6, 0); advance(100); n = len(Car.played[5]); advance(150)
+        kept.append(len(Car.played[5]) == n)
+    check("the source that takes the sound keeps it, whenever that is", all(kept), kept.count(False)); every.clear()
 
 
 started = time.time()
