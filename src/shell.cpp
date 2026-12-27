@@ -168,14 +168,6 @@ public:
   {
     if (!a || !a[1] || !a[2]) return;
     int what = *(int *)a[1], v = *(int *)a[2], mapped = g_set.map && g_set.display;
-    if (what >= 16 && what <= 18) {                    /* a line for the car's hotspot, letter by letter: what it says is nobody else's business */
-      static char line[64];
-      static int n;
-      if (what == 16) n = 0;
-      else if (what == 17) { if (n < 63 && v >= 32 && v < 127) line[n++] = (char)v; }
-      else { line[n] = 0; n = 0; LOG("[view] line %d of the hotspot has been filled in", v); settings_hotspot(v, line); memset(line, 0, sizeof line); settings_save(); bt_dare(); showSettings(); }
-      return;
-    }
     LOG("[view] button %d, %d", what, v);
     if (last.layoutState == 3) done = true;
     switch (what) {
@@ -191,8 +183,6 @@ public:
     case 11: g_set.display = v; break;
     case 12: g_set.map = v; if (v == MAP_LIVE) { g_set.display = 2; plane_dare(); clusterout_dare(); } break;     /* the page's one switch: the turns and the live map */
     case 14: g_set.full = v; break;
-    case 20: LOG("[view] the user turns the car's hotspot on"); hotspot_turn_on(); return;
-    case 19: g_set.start_by_phone = v; bt_dare(); if (v) hotspot_ask(); break;
     case 15: if (v < 60 || v > 400) return; g_set.dpi = v; break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
@@ -343,7 +333,7 @@ private:
   void onBeat()
   {
     if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
-    if (beats % 10 == 0) { news(); if (airTold != airNow()) showSettings(); }
+    if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
     if (beats % 50 == 0) slept();
     fullByItself();
@@ -430,13 +420,10 @@ private:
     if (shown != 1 && logs_seen != log_count) { logs_seen = log_count; log_tail(lines, sizeof lines, 14); set("lines", lines); }
   }
 
-  static int airNow() { return (int)(hotspot_changes & 0xFFFF) << 6 | hotspot_on() << 3 | hotspot_state() << 1 | bt_lost(); }
   void showSettings()
   {
     told_size = g_set.resolution;
     set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", old_unit() ? clusterout_held() : plane_held()); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
-    set("airOn", g_set.start_by_phone); set("airName", g_set.hotspot_name); set("airKey", g_set.hotspot_key); set("airMac", g_set.hotspot_mac);
-    airTold = airNow(); set("airState", airTold >> 1 & 3); set("airLost", airTold & 1); set("airMode", airTold >> 3 & 7);
     set("version", APP_VERSION);
   }
 
@@ -468,7 +455,6 @@ private:
   int pressed;
   bool touches;
   int mouse_only, shown, told_size, plane_rows;
-  int airTold;                                         /* how the search for the car's hotspot stood when the page was last told */
   int pages;                                           /* 1: the settings are open although the phone's picture could be shown */
   int top;                                             /* where the part of the place begins that no banner of the unit covers */
   bool smaller;

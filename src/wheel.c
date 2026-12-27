@@ -13,7 +13,7 @@
 #define KEY_VOICE 3
 enum { PRESSED, HELD, RELEASED };
 
-const volatile u32 *fdb_memory(const wchar_t *name, HANDLE *h)      /* 0 if nobody has made it yet */
+static const volatile u32 *shared(const wchar_t *name, HANDLE *h)      /* 0 if nobody has made it yet */
 {
   *h = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, 4 /* PAGE_READWRITE, as the unit's own do */, 0, 0x100, name);
   if (!*h) return 0;
@@ -22,15 +22,15 @@ const volatile u32 *fdb_memory(const wchar_t *name, HANDLE *h)      /* 0 if nobo
   return p ? p + 1 : 0;                                /* behind the size */
 }
 
-int fdb_number(const volatile u32 *info, const char *name)      /* of a program; the last one, should it have been started again */
+static int number(const volatile u32 *info)            /* of the car's own Android Auto; the last one, should it have been started again */
 {
-  u32 all = (u32)strlen(name) + 1;
+  static const char name[] = "ANDROIDAUTO";
   int n = (int)info[0x80 / 4];
   for (int i = (n < 0 || n > PROGRAMS ? PROGRAMS : n) - 1; i >= 0; i--) {
     const volatile WORD *w = (const volatile WORD *)info + (0x88 + 128 * i) / 2;
     u32 k = 0;
-    while (k < all && w[k] == (WORD)name[k]) k++;
-    if (k == all) return i;
+    while (k < sizeof name && w[k] == (WORD)name[k]) k++;
+    if (k == sizeof name) return i;
   }
   return -1;
 }
@@ -59,14 +59,14 @@ static DWORD wheel_thread(void *unused)
   Sleep(2000);
   for (u32 i = 0; ; i++) {
     if (i % 1000 == 0 || !call) {
-      if (!info) info = fdb_memory(L"UI_FUNCDB_SHAREDINFO_MEMORY", &hi);
-      int now = info ? fdb_number(info, "ANDROIDAUTO") : -1;
+      if (!info) info = shared(L"UI_FUNCDB_SHAREDINFO_MEMORY", &hi);
+      int now = info ? number(info) : -1;
       if (now != id || !call) {
         wchar_t name[48];
         if (call) { UnmapViewOfFile((void *)(call - 1)); CloseHandle(hc); call = 0; }
         id = now;
         wsprintfW(name, L"UI_FUNCDB_QUEUE_FUNCTION_%02d", id);
-        if (id >= 0) call = fdb_memory(name, &hc);
+        if (id >= 0) call = shared(name, &hc);
         if (call) { type = before = call[4] == KEY_CALL && call[5] == KEY_VOICE ? call[6] : 9; LOG("[wheel] the voice button can be heard, program %d of %d", id, (int)info[0x80 / 4]); }
         else if (!told++) LOG("[wheel] the voice button cannot be heard yet: %s", !info ? "no list of programs" : id < 0 ? "the car's own Android Auto is not in it" : "it has no calls");
         if (!call && info && !listed) { listed = 1; names(info); }

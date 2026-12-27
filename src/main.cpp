@@ -83,7 +83,6 @@ extern "C" int ihu_main(void)
   session_bye();
   map_end();
   cluster_end(1000);                                       /* the driver display is given back by the thread that has it */
-  bt_end(1000);
   video_end(2500);
   Sleep(400);
   log_flush();
