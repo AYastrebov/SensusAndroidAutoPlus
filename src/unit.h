@@ -103,6 +103,14 @@ int bt_expects(void);                                  /* 1: a phone has been to
 void bt_connected(int kind);                           /* it has */
 void bt_over(void);                                    /* that session is over: the phone is asked once more as soon as usb_free() says so */
 int bt_tells(char *text, int cap);                     /* 1: how it stands, for the screen */
+int bt_lost(void);                                     /* 1: the phone does not get onto the hotspot, and no guess at its radio's address is left */
+
+/* ---- hotspot.c: the car is asked for its hotspot's name and password ---- */
+void hotspot_start(void);
+void hotspot_end(void);
+void hotspot_ask(void);                                /* once more */
+extern volatile unsigned hotspot_changes;              /* grows when the car has told another one */
+int hotspot_state(void);                               /* 0 being asked, 1 the car has told it, 2 it has not, 3 it is not asked, as that has ended the last run */
 
 /* ---- session.c: the protocol core and everything it is connected to ---- */
 void session_start(void);                              /* once */
@@ -227,6 +235,8 @@ void plane_forget(void);
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);
+const volatile u32 *fdb_memory(const wchar_t *name, HANDLE *h);      /* the memories by which HMIManager calls the unit's programs, only to be read; 0: not there yet */
+int fdb_number(const volatile u32 *info, const char *name);          /* a program's number in them, below 0: not there */
 #ifdef __cplusplus
 }
 #endif

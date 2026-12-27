@@ -151,7 +151,9 @@ tap(*find("Cancel")); check("cancelled: it stays off", not commands and ask() ==
 flip_maps(); tap(*find("Turn on anyway")); check("confirmed: on, and then the question about the phone", commands == [(12, 3)] and ask() == 2, (commands, ask()))
 root.setProperty("asking", 0); put(oldUnit=0, map=0, display=2, connected=0)
 commands.clear(); flip("fullScreen"); check("the switch for full screen by itself", commands == [(14, 0)], commands)
-put(airName="", airKey="", airMac="", airOn=1); commands.clear(); check("wireless is not set up", find("Set up") is not None); tap(*find("Wireless")); check("its page", root.property("leaf") == 3 and not commands, commands); shot("2-wireless")
+put(airName="", airKey="", airMac="", airOn=1, airState=0); commands.clear(); check("the car is being asked for its hotspot", find("Asking the car ...") is not None); tap(*find("Wireless")); check("its page, with nothing to fill in", root.property("leaf") == 3 and not commands and find("Password") is None and find("By hand") is None, commands); shot("2-wireless")
+put(airName="My Volvo", airKey="12345678", airState=1); check("the car has told it", find("My Volvo") is not None and find("By hand") is None and find("12345678") is None); shot("2-wireless-found")
+put(airLost=1); check("only when the phone does not get onto it something can be typed", find("By hand") is not None); shot("2-wireless-lost"); put(airLost=0, airName="", airKey="", airState=2); check("the car does not tell it", find("Not found yet") is not None); shot("2-wireless-not-found"); tap(*find("By hand")); check("by hand", find("Password") is not None); shot("2-wireless-by-hand")
 def key(k):
     def walk(i): return i if i.objectName() == k else next((x for x in map(walk, i.childItems()) if x), None)
     QTest.qWait(30); view.grabWindow()                # the keys get their places when they are drawn
@@ -159,7 +161,7 @@ def key(k):
 tap(*find("Hotspot name")); check("a tap on a line: the keys", root.property("typing") == 0); shot("2-wireless-keys")
 key("keyBig"); key("keyV"); key("keyBig"); [key("key" + c) for c in "ol7"]; key("keySpace"); key("keySigns"); key("key&"); key("key\\"); shot("2-wireless-signs"); key("keyBack"); key("keyBig"); key("keyx"); check("what is typed", root.property("typed") == "Vol7 &x" and not commands, root.property("typed"))
 key("keyDone"); check("it is told letter by letter", commands == [(16, 0)] + [(17, ord(c)) for c in "Vol7 &x"] + [(18, 0)] and root.property("typing") == -1, commands)
-put(airName="Vol7 &x", airKey="12345678", airMac="9C:8D:7C:6B:5A:40"); shot("2-wireless-set"); tap(*find("Password")); check("what is there can be changed", root.property("typed") == "12345678"); [key("key1") for _ in range(70)]; check("not longer than a password may be", len(root.property("typed")) == 63); tap(*find("Back")); check("back without Done: nothing is changed", root.property("leaf") == 1 and root.property("typing") == -1 and commands[-1] == (18, 0))
+put(airName="Vol7 &x", airKey="12345678", airMac="9C:8D:7C:6B:5A:40"); shot("2-wireless-set"); check("still open", find("Close") is not None); tap(*find("Password")); check("what is there can be changed", root.property("typed") == "12345678"); [key("key1") for _ in range(70)]; check("not longer than a password may be", len(root.property("typed")) == 63); tap(*find("Back")); check("back without Done: nothing is changed", root.property("leaf") == 1 and root.property("typing") == -1 and commands[-1] == (18, 0))
 tap(*find("Wireless")); commands.clear(); flip("airOn"); check("off", commands == [(19, 0)], commands); tap(*find("Back"))
 check("and the log", leaf(2) == 2); shot("3-log")
 check("and home", leaf(0) == 0)

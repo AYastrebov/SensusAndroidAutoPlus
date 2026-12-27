@@ -75,6 +75,10 @@ Item {
     property string airName: ""                    // the car's hotspot
     property string airKey: ""
     property string airMac: ""
+    property int airState: 0                       // the car is asked for it: 0 now, 1 it has told it, 2 it has not, 3 it is not asked, as that has ended the last run
+    property int airLost: 0                        // 1: the phone does not get onto it
+    property bool airHand: false                   // typed in by hand
+    property bool airKnown: airName !== "" && airKey.length >= 8
     property int typing: -1                        // which of these three is being typed
     property string typed: ""
     function type(k) { typed = k === "" ? typed.slice(0, -1) : typed.length < [32, 63, 17][typing] ? typed + k : typed; }
@@ -94,7 +98,7 @@ Item {
     function openFull() { if (stage === 6 && projecting === 0 && pages === 0) command(2, 0); fullScreenAsked(); }      // left in the phone's menu: back to it at once
     onStageChanged: { if (stage < 7) got = stage; }
     onConnectedChanged: { if (!connected) { got = 0; if (asking === 2) asking = 0; } }
-    onLeafChanged: { asking = 0; typing = -1; }
+    onLeafChanged: { asking = 0; typing = -1; airHand = false; }
     onFullChanged: { asking = 0; typing = -1; }
     onShowingChanged: { if (showing) leaf = 0; }
 
@@ -279,7 +283,7 @@ Item {
                 width: parent.width; clip: true
                 Text { x: 28; y: 20; width: parent.width - 56; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
                        text: "By cable: plug the phone in and unlock it." + " It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."
-                           + (plane.wireless ? "\n\nWireless: see Settings, Wireless. It has to be set up once." : "") }
+                           + (plane.wireless ? "\n\nWireless: pair the phone with the car, turn on its Bluetooth internet sharing and the car's Wi-Fi hotspot." : "") }
             }
         }
 
@@ -316,7 +320,7 @@ Item {
                     Column {
                         x: 24; width: parent.width - 48; anchors.verticalCenter: parent.verticalCenter; spacing: 2
                         Text { width: parent.width; elide: Text.ElideRight; text: "Wireless"; color: plane.ink; font.pixelSize: 27 }
-                        Text { objectName: "airHint"; width: parent.width; elide: Text.ElideRight; text: plane.airName === "" || plane.airKey.length < 8 ? "Set up" : plane.airOn ? "On" : "Off"; color: plane.soft; font.pixelSize: 21 }
+                        Text { objectName: "airHint"; width: parent.width; elide: Text.ElideRight; text: !plane.airOn ? "Off" : plane.airKnown ? "On" : plane.airState >= 2 ? "Hotspot not found" : "Asking the car ..."; color: plane.soft; font.pixelSize: 21 }
                     }
                     MouseArea { objectName: "air"; anchors.fill: parent; onClicked: plane.leaf = 3 }
                 }
@@ -332,8 +336,20 @@ Item {
             Text { height: 60; verticalAlignment: Text.AlignVCenter; text: "Wireless"; color: plane.ink; font.pixelSize: 38 }
             Press { anchors.right: parent.right; width: 200; height: 60; label: "Back"; onHit: plane.leaf = 1 }
             Card {
+                visible: plane.typing < 0
+                y: 76; width: parent.width; height: 96
+                Column {
+                    x: 24; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 48 - (byHand.visible ? 196 : 0)
+                    Text { width: parent.width; elide: Text.ElideRight; text: "Car's hotspot"; color: plane.ink; font.pixelSize: 27 }
+                    Text { objectName: "airFound"; width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.soft; font.pixelSize: 21
+                           text: plane.airKnown ? plane.airName : plane.airState === 3 ? "Not asked. Switch it off and on" : plane.airState === 2 ? "Not found yet" : plane.airOn ? "Asking the car ..." : "Not asked" }
+                }
+                Press { id: byHand; objectName: "byHand"; visible: plane.airState >= 2 || plane.airLost || plane.airHand; anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } width: 180; height: 60; label: plane.airHand ? "Close" : "By hand"; onHit: plane.airHand = !plane.airHand }
+            }
+            Card {                                 // only if the car does not tell it
                 id: hotspot
-                y: 76; width: parent.width; height: 3 * 76 + 16
+                visible: plane.airHand
+                y: plane.typing < 0 ? 188 : 76; width: parent.width; height: 3 * 76 + 16
                 Column {
                     y: 8; width: parent.width
                     Repeater {
@@ -356,13 +372,15 @@ Item {
                     }
                 }
             }
-            Flip { objectName: "airOn"; visible: plane.typing < 0; anchors { top: hotspot.bottom; topMargin: 16 } width: parent.width; height: 96; name: "Phone starts by itself"; now: plane.airOn; onPicked: plane.command(19, value) }
+            Flip { objectName: "airOn"; visible: !plane.airHand; y: 188; width: parent.width; height: 96; name: "Phone starts by itself"; now: plane.airOn; onPicked: plane.command(19, value) }
             Card {
-                visible: plane.typing < 0
-                anchors { top: hotspot.bottom; topMargin: 128; bottom: parent.bottom }
+                visible: !plane.airHand
+                anchors { top: parent.top; topMargin: 300; bottom: parent.bottom }
                 width: parent.width
                 Text { objectName: "airSteps"; x: 24; y: 14; width: parent.width - 48; height: parent.height - 24; wrapMode: Text.WordWrap; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 22; lineHeight: 1.1; textFormat: Text.PlainText
-                       text: "Car: internet over Bluetooth, Wi-Fi hotspot on.\nPhone: paired, Bluetooth internet sharing on.\n\nAndroid Auto then starts by itself. If the phone does not join the hotspot, type its BSSID above. A Wi-Fi analyser app on the phone shows it." }
+                       text: (plane.airState >= 2 && !plane.airKnown ? "Open the Wi-Fi hotspot page in the car's settings once, then come back. The app reads the hotspot there.\n\n" : "")
+                           + "Car: internet over Bluetooth, Wi-Fi hotspot on.\nPhone: paired, Bluetooth internet sharing on.\n\n"
+                           + (plane.airLost ? "The phone does not get onto the hotspot. Tap \"By hand\" and type its BSSID. A Wi-Fi analyser app on the phone shows it." : "Android Auto then starts by itself.") }
             }
             Keyboard { visible: plane.typing >= 0; anchors.bottom: parent.bottom; width: parent.width; onPress: plane.type(key); onDone: plane.typeDone() }
         }

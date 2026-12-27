@@ -390,7 +390,7 @@ static void took(int on)
   FlushFileBuffers(h);
   CloseHandle(h);
 }
-void usb_end(void) { bt_end(0); if (took_at) took(0); }           /* the app leaves in good order: nothing has gone wrong */
+void usb_end(void) { hotspot_end(); bt_end(0); if (took_at) took(0); }           /* the app leaves in good order: nothing has gone wrong */
 static void took_check(void) { if (took_at && (int)(GetTickCount() - took_at) > 60000) took(0); }
 static void took_before(void)
 {
@@ -627,6 +627,7 @@ void usb_start(void)
   lock_init(&box_lk);
   net_start();
   bt_start();
+  hotspot_start();
   ui_link(0, "Starting", "");
   thread_start("usb reader", reader, 0, 256 * 1024, 240);
 }
