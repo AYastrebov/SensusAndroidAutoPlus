@@ -90,6 +90,44 @@ static void processors(void)
   if (o) LOGD("[car] processors busy: %s", t);
 }
 
+/* ---- the driver display: only read, the car's menu sets it ---- */
+static volatile int small_display, display_view = -1;
+int car_small_display(void) { return small_display; }
+int car_display_view(void) { return display_view; }
+
+/* Not on an IHU 3.0: nothing of this was ever asked there, and what the numbers mean there is not known.
+ * The kind is what the car's own DIMManager.exe takes for the size of the display (1: the 8-inch one, which gets no picture of any app; 2: the
+ * 12.3-inch one). It is read anew each time, and 1 counts when it was said twice in a row: a unit may not know it at first. */
+static void look_at_display(void *user, int (*view_of)(void *), int (*theme_of)(void *))
+{
+  static u32 setting[64];                              /* an APS_SystemSetting has 108 bytes */
+  static void *(*make)(void *);
+  static int (*kind_of)(void *);
+  static void (*drop)(void *);
+  static int asked, kind = -1, theme = -1;
+  if (!asked) {
+    HANDLE as = dll_load("AppSettingLib.dll");
+    asked = 1;
+    make = dll_function(as, "??0APS_SystemSetting@@QAA@XZ");
+    kind_of = dll_function(as, "?GetCombinedInstrument@APS_SharedMemoryCarConfigGetter@@QAAEXZ");
+    drop = dll_function(as, "??1APS_SystemSetting@@UAA@XZ");
+  }
+  if (make && kind_of && drop) {
+    make(setting); int k = kind_of(setting) & 0xFF; drop(setting);
+    int small = k == 1 && kind == 1;
+    if (k != kind) { kind = k; LOG("[car] the driver display is of kind %d", k); }
+    if (small != small_display) {
+      small_display = small;
+      LOG("[car] %s", small ? "that is the 8-inch one, which shows no map: the phone is not asked for one" : "that is not the 8-inch one after all: the map is asked for again");
+      session_map(small ? 0 : g_set.map && g_set.display);
+    }
+  }
+  int v = user && view_of ? view_of(user) & 0xFF : -1, t = user && theme_of ? theme_of(user) & 0xFF : -1;
+  if (v == display_view && t == theme) return;
+  display_view = v; theme = t;
+  LOG("[car] the driver display is set to view %d, theme %d", v, t);
+}
+
 /* ---- */
 static DWORD car_thread(void *unused)
 {
@@ -114,10 +152,16 @@ static DWORD car_thread(void *unused)
   settings_make = dll_function(as, "??0APS_UserDataSetting@@QAA@XZ");
   map_mode = dll_function(as, "?GetNightMode@APS_UserDataSetting@@QAAEXZ");
   settings_drop = dll_function(as, "??1APS_UserDataSetting@@UAA@XZ");
-  if (!settings_make || !settings_drop) map_mode = 0;
+  int (*view_of)(void *) = dll_function(as, "?GetDriverDisplayBackGroundSettings@APS_UserDataSetting@@QAAEXZ");
+  int (*theme_of)(void *) = dll_function(as, "?GetDriverDisplaySkinSettings@APS_UserDataSetting@@QAAEXZ");
+  const int readable = settings_make && settings_drop, display = !old_unit();
   for (u32 i = 0; ; i++) {
     int n = g_set.night == 2;
-    if (!g_set.night && map_mode) { settings_make(user_settings); n = (map_mode(user_settings) & 0xFF) == 1; settings_drop(user_settings); }
+    const int made = readable && (display || (!g_set.night && map_mode));      /* an IHU 3.0: only for the night, as ever */
+    if (made) settings_make(user_settings);
+    if (!g_set.night && made && map_mode) n = (map_mode(user_settings) & 0xFF) == 1;
+    if (display) look_at_display(made ? user_settings : 0, view_of, theme_of);
+    if (made) settings_drop(user_settings);
     if (n != night) { night = n; LOG("[car] %s%s", n ? "night" : "day", g_set.night ? " (as set by hand)" : ""); session_night(n); }
     if (i % 3 == 2) processors();
     if (i % 15 == 14) {
