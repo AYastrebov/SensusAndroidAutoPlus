@@ -28,12 +28,13 @@ Only one program at a time can use the 3.0's decoder. While Android Auto+ shows 
 lines with `[graph]` and `[video]` tell what the unit's filters and its display said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
 
 ## Wireless
-New in 3.2.0-beta, without any typing since 3.3.0-beta. In a car the hotspot's name and password have been seen to come; a phone has not yet connected. The phone starts it by itself, as in new cars; nothing has to be started on it.
+New in 3.2.0-beta, without any typing since 3.3.0-beta. In a car a phone has opened the service and asked for the hotspot; it has not yet got onto it. The phone starts it by itself, as in new cars; nothing has to be started on it.
 
 1. Pair the phone with the car.
-2. Turn on the car's own Wi-Fi hotspot, in the car's settings or with *Turn on hotspot* in the app. While it is on, the car is in no other Wi-Fi network, so not in the phone's either.
-3. The first time, open the app and then turn the phone's Bluetooth off and on: the phone looks for the service when its Bluetooth connects. If nothing happens, remove the car from the
-   phone's Bluetooth list and pair it again while the app is open.
+2. The first time, open the app, remove the car from the phone's Bluetooth list and pair it again: a phone looks at what a car can do only when it is paired.
+3. Wait. The app turns the car's own Wi-Fi hotspot on when the phone comes, and finds its address once, which can take ten minutes. After that nothing is left to do.
+
+While the hotspot is on, the car is in no other Wi-Fi network. Turn it off in the car's settings and the app leaves it off for ten minutes, or until you tap *Turn on hotspot*.
 
 If the phone gets onto the hotspot but not to the app, turn on Bluetooth internet sharing on the phone (*Bluetooth tethering*) and choose Bluetooth as the car's internet connection.
 
@@ -44,8 +45,8 @@ What happens: the app adds the service that phones look for to the car's Bluetoo
 hotspot, and connects to port 5288 (`src/net.c`). The hotspot is made by the car's connectivity module, not by the unit with the screen. With the internet coming over Bluetooth
 the module sends its guests' traffic through that unit, and this is how the phone gets to the app. The unit's firewall lets nothing in by itself; the app asks it for this one port while it runs.
 
-A phone also wants the address of the hotspot's radio (BSSID), and the car tells it nowhere. The module's own network address and five like it are tried, which is a guess. If the phone
-does not get onto the hotspot with any of them, tap *By hand* and type the address yourself: a Wi-Fi analyser app on the phone shows it. Android phones take only a hotspot with WPA2.
+A phone also wants the address of the hotspot's radio (BSSID), and the car tells it nowhere. The module's own network address and others like it, 14 in all, are tried one after the other, which is a guess;
+only tries with the hotspot on count, and the right one is kept. If the phone does not get onto the hotspot with any of them, tap *By hand* and type the address yourself: a Wi-Fi analyser app on the phone shows it. Android phones take only a hotspot with WPA2.
 
 The app's first line on the home page says where it stands. A cable always goes first. If the phone was paired before and never asks, delete the pairing on both and pair again. A phone may prefer
 this service to a wireless USB adapter; the switch *Phone starts by itself* takes the service away. Name, password and addresses stay in `settings.txt` on the unit and are not written to the log.

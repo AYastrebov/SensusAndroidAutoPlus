@@ -383,8 +383,8 @@ Item {
                 width: parent.width
                 Text { objectName: "airSteps"; x: 24; y: 14; width: parent.width - 48; height: parent.height - 24; wrapMode: Text.WordWrap; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 22; lineHeight: 1.1; textFormat: Text.PlainText
                        text: (plane.airState >= 2 && !plane.airKnown ? "Open the Wi-Fi hotspot page in the car's settings once, then come back. The app reads the hotspot there.\n\n" : "")
-                           + (plane.airMode === 4 ? "The car did not turn it on. Do it in the car's Wi-Fi settings.\n\n" : plane.airMode === 1 ? "While its hotspot is on, the car is in no other Wi-Fi network.\n\n" : "")
-                           + "Android Auto starts when the phone's Bluetooth connects to the car. The first time: open this app, then turn the phone's Bluetooth off and on. Nothing? Remove the car from the phone's Bluetooth list and pair it again."
+                           + (plane.airMode === 4 ? "The car did not turn it on. Do it in the car's Wi-Fi settings.\n\n" : plane.airMode === 1 ? "The hotspot is turned on when the phone comes. The car then leaves its other Wi-Fi network.\n\n" : "")
+                           + "Android Auto starts when the phone's Bluetooth connects to the car. The first time: open this app, remove the car from the phone's Bluetooth list and pair it again. Finding the hotspot can take ten minutes, once."
                            + (plane.airLost ? "\n\nThe phone does not get onto the hotspot. Tap \"By hand\" and type its BSSID. A Wi-Fi analyser app on the phone shows it." : "") }
             }
             Keyboard { visible: plane.typing >= 0; anchors.bottom: parent.bottom; width: parent.width; onPress: plane.type(key); onDone: plane.typeDone() }

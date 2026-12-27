@@ -2269,7 +2269,7 @@ def story_118():
 
 def story_120():
     """the phone starts it by itself: over the car's Bluetooth, and then over the car's own hotspot"""
-    SECRET = ("My Volvo", "a;b= C#1", "9C:8D", "9c:8d", "192.168.44", "192.168.55", "198.18.34", "198.18.32")
+    SECRET = ("My Volvo", "a;b= C#1", "9C:8D", "9c:8d", "6b5a", "6B5A", "192.168.44", "192.168.55", "198.18.34", "198.18.32")
     NAME, KEY, MODULE = "My Volvo 7", "a;b= C#1 x", bytes.fromhex("9c8d7c6b5a40")
     Air.adapters = [("198.18.34.1", "198.18.32.1"), ("169.254.1.2", "0.0.0.0"), ("192.168.55.1", "0.0.0.0"), ("192.168.44.87", "192.168.44.1")]; Air.module = MODULE
     Air.gateway = "198.18.32.1"
@@ -2282,7 +2282,7 @@ def story_120():
     kept = open(os.path.join(DATA, "settings.txt")).read()
     check("they are kept as typed", "hotspot_name = %s\n" % NAME in kept and "hotspot_password = %s\n" % KEY in kept, kept)
     check("no mark is left", not os.path.exists(os.path.join(DATA, "bluetooth.try")))
-    advance(1000); check("the page says what has to be on", "Turn the phone's Bluetooth off and on" in props["detail"], props["detail"])
+    advance(1000); check("the page says what has to be on", "pair it again now" in props["detail"], props["detail"])
 
     last = lambda k: [dict(f) for x, f in Blue.messages() if x == k]
     text = lambda f, i: f[i].decode() if isinstance(f[i], bytes) else f[i]
@@ -2295,19 +2295,19 @@ def story_120():
     check("a phone opens it: it is told where we are, by the address the module takes for the internet", asks() and (text(last(1)[0], 1), last(1)[0][2]) == ("192.168.44.87", 5288), Blue.messages())
     check("and a phone can connect there", Air.door and Air.let_in)
     ok = joins(-3 & (1 << 64) - 1); n3 = last(3)[0]
-    check("it asks for the network and gets it, with the module's own address as a guess", ok and (text(n3, 1), text(n3, 2), text(n3, 3), n3[4], n3[5]) == (NAME, KEY, "9C:8D:7C:6B:5A:40", 8, 1), n3)
+    check("it asks for the network and gets it, with a guess at the address", ok and (text(n3, 1), text(n3, 2), text(n3, 3), n3[4], n3[5]) == (NAME, KEY, "9E:8D:7C:6B:5A:40", 8, 1), n3)
     check("it does not get onto it: said", until(lambda: "did not get onto the car's Wi-Fi" in props["detail"], 2000), props["detail"])
-    check("and it is asked again, with the next guess", until(lambda: len(last(1)) == 2, 7000) and joins() and text(last(3)[1], 3) == "9C:8D:7C:6B:5A:41", last(3))
+    check("and it is asked again, with the next guess", until(lambda: len(last(1)) == 2, 7000) and joins() and text(last(3)[1], 3) == "9C:8D:7C:6B:5A:3F", last(3))
     Air.knock = "192.168.44.87"; ok = until(lambda: Air.open, 5000); p = Air.phone
     check("it connects, and it goes up to the pictures", ok and session(p), (props["head"], the_log()[-1200:]))
-    kept = open(os.path.join(DATA, "settings.txt")).read(); check("the guess that was right and the way are kept", "hotspot_address = 9C:8D:7C:6B:5A:41" in kept and "hotspot_route = 1" in kept, kept)
+    kept = open(os.path.join(DATA, "settings.txt")).read(); check("the guess that was right and the way are kept", "hotspot_address = 9C:8D:7C:6B:5A:3F" in kept and "hotspot_route = 1" in kept, kept)
     y, uv = expected(0, 1280, 720, 1280, 736, 326, 628); advance(200); check("the picture is right", drawn[11] == (628, 720, 0x1909, y) and drawn[12] == (314, 360, 0x190A, uv))
     for i in range(12): Blue.says(8, (1, 1700000000000 + i)); advance(1000)
     check("its pings are answered, and every frame gives a credit back", [f[1] for f in last(9)] == [1700000000000 + i for i in range(12)] and Blue.given == Blue.credits, (last(9), Blue.given))
     Blue.calls.clear(); Blue.open = False; Blue.event(4); advance(40000); check("the phone lets go of the Bluetooth: the session goes on, the service stays", Air.open and props["stage"] == 6 and not Blue.calls, Blue.calls)
     Blue.event(1); advance(500); check("another phone is turned away meanwhile", Blue.calls == ["BTRF_RejectChannel"], Blue.calls)
     Air.open = False; advance(1500); check("out of reach: said", props["stage"] == 7 or "starts by itself" in props["detail"], (props["stage"], props["detail"]))
-    check("it comes again by itself", asks() and joins(), Blue.messages()); check("the address that was right is used at once", text(last(3)[0], 3) == "9C:8D:7C:6B:5A:41"); Air.knock = "192.168.44.87"
+    check("it comes again by itself", asks() and joins(), Blue.messages()); check("the address that was right is used at once", text(last(3)[0], 3) == "9C:8D:7C:6B:5A:3F"); Air.knock = "192.168.44.87"
     ok = until(lambda: Air.open and Air.phone is not p, 5000); p = Air.phone; check("and is there", ok and session(p))
     Air.open = False; ok = until(lambda: len(last(1)) == 2, 9000); check("a break while it holds the Bluetooth: it is asked again", ok and joins()); Air.knock = "192.168.44.87"
     ok = until(lambda: Air.open and Air.phone is not p, 5000); p = Air.phone; check("and is there again", ok and session(p))
@@ -2396,18 +2396,51 @@ def story_125():
 
 
 def story_126():
-    """the car's hotspot is off: said, and turned on when the user says so, never by itself"""
+    """the car's hotspot is off: said, and turned on when the user says so, not by itself while no phone is there"""
     Air.adapters = [("198.18.34.1", "198.18.32.1")]; Air.module = bytes.fromhex("9c8d7c6b5a40"); Air.gateway = "198.18.32.1"
     Ask.answer = Ask.packed("Car", "12345678", state=0); Ask.mode = 1; start(); place(4)
-    check("it is known to be off", until(lambda: props["airMode"] == 1, 12000), props["airMode"]); check("and said", until(lambda: "which is off" in props["detail"], 9000), props["detail"])
+    check("it is known to be off", until(lambda: props["airMode"] == 1, 12000), props["airMode"]); check("and what will happen is said", until(lambda: "turns the car's hotspot on" in props["detail"], 9000), props["detail"])
     check("both rules are in the firewall", until(lambda: Air.let_in and Air.rule, 9000) and "8032000c" not in the_log(), (Air.let_in, Air.rule))
     advance(60000); check("nothing is changed by itself, and it is looked at now and then", not Ask.told and 4 <= Ask.modes <= 9, (Ask.told, Ask.modes))
     Ask.obeys = False; emit("command(int,int)", 20, 1); check("the user taps: the car is told, once", until(lambda: Ask.told == [2], 3000) and until(lambda: props["airMode"] == 3, 2000), (Ask.told, props["airMode"]))
     check("the car does not do it: said", until(lambda: props["airMode"] == 4, 25000) and Ask.told == [2], (Ask.told, props["airMode"]))
     Ask.obeys = True; emit("command(int,int)", 20, 1); check("another tap, and it does", until(lambda: props["airMode"] == 2, 5000) and Ask.told == [2, 2], (Ask.told, props["airMode"]))
-    check("then what is left to do is said", until(lambda: "Turn the phone's Bluetooth off and on" in props["detail"], 9000), props["detail"]); emit("command(int,int)", 20, 1); advance(3000); check("on already: nothing", Ask.told == [2, 2])
+    check("then what is left to do is said", until(lambda: "pair it again now" in props["detail"], 9000), props["detail"]); emit("command(int,int)", 20, 1); advance(3000); check("on already: nothing", Ask.told == [2, 2])
     Ask.mode = 1; check("somebody turns it off: seen, and left so", until(lambda: props["airMode"] == 1, 70000) and Ask.told == [2, 2], (Ask.told, props["airMode"]))
-    Blue.event(1); check("a phone that comes all the same is served", until(lambda: Blue.open, 5000))
+    Blue.event(1); ok = until(lambda: Blue.open, 5000); advance(9000); check("a phone comes at once: it is left off, as somebody wants it so, and that is said", ok and Ask.told == [2, 2] and not Blue.messages() and "which is off" in props["detail"], (Ask.told, Blue.messages(), props["detail"]))
+    emit("command(int,int)", 20, 1); check("a tap, and the phone that waits is told", until(lambda: Blue.messages(), 9000) and Ask.told == [2, 2, 2], (Ask.told, Blue.messages()))
+
+
+def story_127():
+    """a phone comes while the hotspot is off: it is turned on, and its address is found without anybody doing anything"""
+    Air.adapters = [("198.18.34.1", "198.18.32.1")]; Air.module = bytes.fromhex("9c8d7c6bffff"); Air.gateway = "198.18.32.1"
+    Ask.answer = Ask.packed("Car", "12345678", state=0); Ask.mode = 1; start(); place(4)
+    last = lambda k: [dict(f) for x, f in Blue.messages() if x == k]
+    tried = lambda: int(settings_text().split("hotspot_tried = ")[1].split()[0]) if "hotspot_tried" in settings_text() else 0
+    RIGHT = b"9C:8D:7C:6C:00:01"; GONE = -11 & (1 << 64) - 1
+    check("the service is there", until(lambda: Blue.record, 20000)); advance(15000); check("no phone: it is not touched", not Ask.told)
+    Blue.event(1); check("a phone: the hotspot is turned on, once", until(lambda: Blue.open and Ask.told, 6000) and Ask.told == [2] and not last(1), (Ask.told, last(1)))
+    t = now; check("the phone is told when it is on the air", until(lambda: last(1), 12000) and now - t >= 3500 and Ask.told == [2], (now - t, Ask.told))
+    seen = []
+    for i in range(20):
+        n = len(last(3)); Blue.says(7, (3, 0)); Blue.says(2)
+        if not until(lambda: len(last(3)) > n, 9000): break
+        seen.append(last(3)[-1][3])
+        if i == 1:                                     # somebody turns the hotspot off and on in the middle of it
+            Ask.mode = 1; advance(9000); emit("command(int,int)", 20, 1); advance(27000)
+        else: advance(3000)
+        if i == 0: check("said what goes on, and that it happens only once", "Finding the car's Wi-Fi" in props["detail"] and "1 of 14" in props["detail"], props["detail"])
+        if seen[-1] == RIGHT and i > 1: break
+        advance(0 if i == 1 else 33000); Blue.says(6, (1, GONE)); advance(300); Blue.open = False; Blue.event(4); advance(5000)
+        if i == 0: check("not the right one: counted, and kept", tried() == 1, tried())
+        if i == 1: check("the hotspot was off meanwhile: that try does not count", tried() == 1, (tried(), the_log()[-1500:]))
+        if i == 2: emit("command(int,int)", 1, 0); advance(3000)      # "Try again" does not begin from the start
+        Blue.event(1)
+        if not until(lambda: Blue.open and last(1), 9000): break
+    check("one after the other, none twice but the one that did not count: %d" % len(seen), seen[-1] == RIGHT and len(seen) == 4 and seen[1] == seen[2] and len(set(seen)) == 3, seen)
+    Blue.says(6, (1, 0)); Air.knock = "198.18.34.1"; ok = until(lambda: Air.open, 9000); check("it is on, and up to the pictures", ok and session(Air.phone), props["head"])
+    check("the right address is kept", "hotspot_address = 9C:8D:7C:6C:00:01" in settings_text(), settings_text()); t = the_log()
+    check("the log says how, and no address", "maker 9c8d7c, one of its own 0" in t and "it is turned on" in t and "that says nothing about the address" in t and not [x for x in ("9C:8D", "9c:8d", "6bffff", "12345678") if x in t])
 
 
 def story_110():

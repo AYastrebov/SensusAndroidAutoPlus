@@ -10,7 +10,7 @@ static const struct { const char *name; int *at, from, to; } all[] = {
   { "wireless", &g_set.wireless, 0, 1 }, { "driver_display", &g_set.display, 0, 2 }, { "driver_display_map", &g_set.map, 0, 3 }, { "map_dpi", &g_set.map_dpi, 120, 480 }, { "full_width", &g_set.full_w, 300, 768 }, { "full_height", &g_set.full_h, 300, 1024 },
   { "portrait", &g_set.portrait, 0, 1 }, { "full_screen", &g_set.full, 0, 1 }, { "small_layout", &g_set.small_layout, 0, 1 }, { "dpi", &g_set.dpi, 0, 400 },
   { "start_by_phone", &g_set.start_by_phone, 0, 1 }, { "hotspot_route", &g_set.hotspot_kind, 0, 4 },
-  { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 } };
+  { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 }, { "hotspot_tried", &g_set.hotspot_tried, 0, 9999 } };
 #define COUNT (int)(sizeof all / sizeof *all)
 
 /* a name, a password or an address of the car's hotspot: all of the line, with what is inside it, and never in the log */

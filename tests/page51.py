@@ -38,7 +38,7 @@ Item {
         function () { looks("a broken stick certificate", ["headunit.crt", "built-in certificate", "Your certificate cannot be used"]); put({ identity: 1, head: "Connect your phone", detail: "Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot." }) },
         function () { looks("waiting", ["Connect your phone", "Try again", "Wireless: the car's Wi-Fi hotspot"]); put({ leaf: 1 }) },
         function () { looks("settings", ["Settings", "1080p", "Resolution"]); check("it is dark", Qt.colorEqual(p.back, "#131314"), p.back); put({ leaf: 3, airState: 2 }) },
-        function () { looks("wireless, not found", ["Car's hotspot", "Not found yet", "By hand", "Phone starts by itself", "Bluetooth off and on", "hotspot page"]); put({ airState: 1, airMode: 4, airLost: 1, airName: "My car", airKey: "a longer password than fits into its line, for sure it is" }) },
+        function () { looks("wireless, not found", ["Car's hotspot", "Not found yet", "By hand", "Phone starts by itself", "pair it again", "hotspot page"]); put({ airState: 1, airMode: 4, airLost: 1, airName: "My car", airKey: "a longer password than fits into its line, for sure it is" }) },
         function () { looks("wireless", ["My car  -  off", "Turn on", "By hand", "did not turn it on", "type its BSSID"]); p.airHand = true },
         function () { looks("by hand", ["Hotspot name", "My car", "Automatic", "Close"]); p.typeIn(2); p.type("9"); p.type("C"); p.type(""); p.type("c") },
         function () { check("typed", p.typed === "9c", p.typed); looks("its keys", ["9c|", "q", "0", "Space", "Delete", "Done"]); put({ leaf: 2, lines: "one\\ntwo\\nthree" }) },

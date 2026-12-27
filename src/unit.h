@@ -58,6 +58,7 @@ typedef struct {
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
   int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card */
+  int hotspot_tried;                                   /* how many guesses at the address of the hotspot's radio were wrong, see bt.c */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -111,7 +112,12 @@ void hotspot_end(void);
 void hotspot_ask(void);                                /* once more */
 extern volatile unsigned hotspot_changes;              /* grows when the car has told another one */
 int hotspot_on(void);                                  /* 0 not known, 1 off, 2 on, 3 being turned on, 4 off, and turning it on has not worked */
-void hotspot_turn_on(void);                            /* the user has tapped that */
+void hotspot_turn_on(void);
+int hotspot_ready(void);                               /* a phone wants it: 1 it is on or nobody can say, 0 wait, -1 it is off and stays so */
+void hotspot_unneeded(void);                           /* it is gone, or has it */
+void hotspot_look(void);
+int hotspot_left_off(void);                            /* 1: a phone does not get it turned on */
+int hotspot_seen(u32 since), hotspot_on_since(u32 since);
 int hotspot_state(void);                               /* 0 being asked, 1 the car has told it, 2 it has not, 3 it is not asked, as that has ended the last run */
 
 /* ---- session.c: the protocol core and everything it is connected to ---- */

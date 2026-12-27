@@ -68,7 +68,10 @@ static u32 user, service, channel, record;
 static wpp in;
 static int tries;                                      /* since the phone has opened the service */
 enum { MOST_TRIES = 6 };
-static int place, guess, guesses;                      /* which of our addresses and of the network's possible ones is next */
+static int place, guesses;                             /* which of our addresses is next; 1: the address of the hotspot's radio is a guess, g_set.hotspot_tried says which */
+static int first, wants;                               /* the phone has just opened the service; it waits for the network */
+static int nowhere;                                    /* 1: and there is nothing to guess from */
+static u32 gave_at, judge_at;                                   /* it did not get onto the hotspot: whether that was on all the time is being looked at */
 static char mac[18];
 static u32 checked_at;                                 /* when the car was last asked for the hotspot anew */
 
@@ -133,16 +136,26 @@ static void tell(int answer)
 }
 
 /* The phone wants the address of the hotspot's radio, and the car tells it nowhere. Typed in, that is it. Else the module's address on the car's bus is
- * tried, what is beside it, and the same with the bit for an address of one's own: makers often number a hotspot's so. A guess. */
+ * tried with the bit for an address of one's own, what is beside it, and so on: makers often number a hotspot's so. A guess. The address itself and the one behind it come
+ * late: in the first car a phone tried in, both were wrong [CAR 3.2]. Which are left is kept, as each takes a phone more than half a minute. */
+static const struct { signed char beside; u8 bits; } GUESS[] = { { 0, 2 }, { -1, 0 }, { 2, 0 }, { 1, 2 }, { -1, 2 }, { -2, 0 }, { 3, 0 }, { 2, 2 }, { 0, 0 }, { 1, 0 }, { -2, 2 }, { 3, 2 }, { 4, 0 }, { -3, 0 } };
+enum { GUESSES = sizeof GUESS / sizeof *GUESS };
 static int address(void)
 {
-  static const signed char beside[] = { 0, 1, -1, 2, 0, 1 };
+  static u8 module[6];
+  static int there;
   u8 m[6];
   if (g_set.hotspot_mac[0]) { memcpy(mac, g_set.hotspot_mac, sizeof mac); guesses = 0; return 1; }
-  guesses = (int)sizeof beside;
-  if (guess >= guesses || !net_module(m)) return 0;
-  m[5] = (u8)(m[5] + beside[guess]);
-  if (guess > 3) m[0] |= 2;
+  guesses = 1;
+  if (net_module(m)) {
+    if (!there || memcmp(m, module, sizeof m)) LOG("[bt] the module's network address: maker %02x%02x%02x, one of its own %d", m[0], m[1], m[2], m[0] >> 1 & 1);      /* its first half only */
+    memcpy(module, m, sizeof m); there = 1;
+  }
+  nowhere = !there;
+  if (!there) return 0;
+  int k = g_set.hotspot_tried % GUESSES, low = (module[3] << 16 | module[4] << 8 | module[5]) + GUESS[k].beside;
+  memcpy(m, module, sizeof m);
+  m[0] ^= GUESS[k].bits; m[3] = (u8)(low >> 16); m[4] = (u8)(low >> 8); m[5] = (u8)low;
   fmt(mac, sizeof mac, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
   return wpp_mac(mac, mac);
 }
@@ -151,6 +164,18 @@ static const char *reason(int s)
 {
   return s == -3 ? "it did not get onto the network with this name, password or address" : s == -11 ? "it does not see this network" : s == -2 ? "it cannot use the network's channel" : s == -5 || s == -10 ? "its Wi-Fi is off"
        : s == -7 ? "it does not like our address" : s == -4 ? "Android Auto runs already" : s == -9 ? "somebody has to look at the phone" : s == -6 ? "not started yet" : s == 1 ? "it had not expected this" : "unknown";
+}
+
+/* the phone gets the hotspot */
+static void give(void)
+{
+  u8 m[4 + WPP_MOST];
+  wants = 0;
+  if (!address()) { LOGE("[bt] the address of the hotspot's radio is not known, and the module is not among the unit's neighbours: it has to be typed in"); trouble = -3; now_is(WAITS); return; }
+  if (guesses) LOG("[bt] the address of the hotspot's radio is a guess, %d of %d, round %d", g_set.hotspot_tried % GUESSES + 1, GUESSES, g_set.hotspot_tried / GUESSES + 1);
+  told_at = gave_at = GetTickCount() | 1;
+  send("the car's hotspot", m, wpp_network(m, sizeof m, g_set.hotspot_name, g_set.hotspot_key, mac));
+  now_is(JOINING);
 }
 
 static void got(int type, const u8 *p, int n)
@@ -164,11 +189,7 @@ static void got(int type, const u8 *p, int n)
   }
   switch (type) {
   case WPP_ASKS:
-    if (!address()) { LOGE("[bt] the address of the hotspot's radio is not known, and no guess is left (%d of %d tried; module among the neighbours: see above): it has to be typed in", guess, guesses); trouble = -3; break; }
-    if (guesses) LOG("[bt] the address of the hotspot's radio is a guess, %d of %d", guess + 1, guesses);
-    told_at = GetTickCount() | 1;
-    send("the car's hotspot", m, wpp_network(m, sizeof m, g_set.hotspot_name, g_set.hotspot_key, mac));
-    now_is(JOINING);
+    wants = 1;                                         /* below, as soon as the hotspot is on */
     break;
   case WPP_START: if (!n) { tell(1); break; } break;    /* it wants to begin by itself */
   case WPP_PING: b.send(channel, m, (u32)wpp_say(m, sizeof m, WPP_PONG, p, n), 0); break;
@@ -183,8 +204,8 @@ static void got(int type, const u8 *p, int n)
       break;
     }
     trouble = s; told_at = 0;
-    if (type == WPP_JOINED && guesses && (s == -3 || s == -11 || s == -2)) guess++;
-    if ((s == -3 || s == -11) && (!checked_at || GetTickCount() - checked_at > 60000)) { checked_at = GetTickCount() | 1; hotspot_ask(); }      /* it may have been given another name */
+    if (type == WPP_JOINED && guesses && (s == -3 || s == -11 || s == -2)) { judge_at = GetTickCount() | 1; hotspot_look(); }
+    if ((s == -3 || s == -11) && (!checked_at || (int)(GetTickCount() - checked_at) > 60000)) { checked_at = GetTickCount() | 1; hotspot_ask(); }      /* it may have been given another name */
     now_is(WAITS);
     break;
   }
@@ -202,7 +223,7 @@ static void mark(int on)                               /* there while the servic
   if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
 }
 void bt_dare(void) { held = 0; dared = 1; trouble = 0; if (news) SetEvent(news); }
-int bt_lost(void) { return trouble == -3 && guess >= guesses; }
+int bt_lost(void) { return !g_set.hotspot_mac[0] && (g_set.hotspot_tried >= GUESSES || nowhere); }
 void bt_again(void) { if (g_set.start_by_phone && hotspot_state() == 2) hotspot_ask(); if (!dared) dared = 2; if (news) SetEvent(news); }
 
 static int library(void)
@@ -275,10 +296,9 @@ static void handle(event *v)
     opened++;
     report("open");
     memset(&in, 0, sizeof in);
-    tries = 0;
+    tries = wants = 0; first = 1;                      /* it is told below, as soon as the hotspot is on */
     now_is(WAITS);
     LOG("[bt] credits are used: %d", b.by_credit(channel));
-    tell(0);
     break;
   case DATA:
     frames++;
@@ -305,7 +325,7 @@ static DWORD bluetooth(void *unused)
     if (ending) { down("the app closes"); net_shut(); ending = 2; return 0; }
     if (dared) {                                       /* 1: other settings, 2: only another try, for which a phone that holds the service open is asked */
       int all = dared == 1;
-      dared = 0; retry_at = 0; wait = 5000; guess = place = tries = 0;
+      dared = 0; retry_at = 0; wait = 5000; place = tries = 0;
       if (!held) trouble = 0;
       if (up && stage != RUNS && (all || !open)) { down("it is set up anew"); open = 0; }
     }
@@ -335,12 +355,20 @@ static DWORD bluetooth(void *unused)
     }
     /* a phone that has gone quiet on the way */
     now = GetTickCount();
+    if (!open) wants = 0;
+    if (!open || stage == RUNS) hotspot_unneeded();
+    if (judge_at && (hotspot_seen(judge_at) || (int)(now - judge_at) > 6000)) {
+      judge_at = 0;
+      if (!hotspot_on_since(gave_at)) LOG("[bt] the hotspot was not on all the time: that says nothing about the address");
+      else { g_set.hotspot_tried++; settings_save(); LOG("[bt] so that was not its address: %d tried", g_set.hotspot_tried); }
+    }
+    if (wants && open && stage == TOLD) { if (!judge_at && hotspot_ready() == 1) give(); else stage_at = now; }
     if (stage == TOLD && now - stage_at > 15000) { trouble = WHY_SILENT; LOG("[bt] the phone has not asked for the network"); now_is(WAITS); }
-    if (stage == JOINING && now - stage_at > 60000) { trouble = WHY_SILENT; LOG("[bt] the phone has not said whether it is on the network"); if (guesses) guess++; now_is(WAITS); }
+    if (stage == JOINING && now - stage_at > 60000) { trouble = WHY_SILENT; LOG("[bt] the phone has not said whether it is on the network"); if (guesses) { judge_at = now | 1; hotspot_look(); } now_is(WAITS); }
     if (stage == JOINED && now - looked > 5000) { looked = now; net_knocks(); }      /* such a connection lives for some seconds only */
     if (stage == JOINED && now - stage_at > 25000) { trouble = WHY_ROUTE; place++; LOG("[bt] the phone is on the network but has not reached us: another of our addresses"); net_knocks(); now_is(WAITS); }
-    if (stage == WAITS && open && now - stage_at > 4000 && usb_free()) {
-      if (++tries < MOST_TRIES) tell(0);
+    if (stage == WAITS && open && !judge_at && (first || now - stage_at > 4000) && usb_free() && hotspot_ready() == 1) {
+      if (first || ++tries < MOST_TRIES) { first = 0; tell(0); }
       else if (tries == MOST_TRIES) { LOG("[bt] %d tries: it is left at that until the phone comes again", tries); b.close(channel); }
     }
     /* whether the driver goes on listening after a phone has left is not known for sure: after a quiet half minute the service is made anew */
@@ -352,7 +380,9 @@ int bt_tells(char *t, int cap)
 {
   if (!bt_on()) return 0;
   int s = trouble;
-  if (stage == TOLD || stage == JOINING) fmt(t, cap, "The phone is joining the car's Wi-Fi ...");
+  int off = hotspot_on() == 1 || hotspot_on() == 4, seeks = !g_set.hotspot_mac[0] && guesses, k = g_set.hotspot_tried % GUESSES + 1;
+  if ((stage == TOLD || stage == JOINING) && seeks) fmt(t, cap, "Finding the car's Wi-Fi for the phone, %d of %d. Only the first time, up to ten minutes. Nothing to do ...", k, GUESSES);
+  else if (stage == TOLD || stage == JOINING) fmt(t, cap, "The phone is joining the car's Wi-Fi ...");
   else if (stage == JOINED) fmt(t, cap, "The phone is on the car's Wi-Fi. Waiting for it to connect ...");
   else if (s == WHY_HELD) fmt(t, cap, "Wireless is left alone, as the last run ended while it was starting. Settings, Wireless: turn it off and on to try again.");
   else if (s == WHY_SERVICE) fmt(t, cap, "The car's Bluetooth is not ready for wireless (error %d). It is tried again.", service_error);
@@ -360,11 +390,13 @@ int bt_tells(char *t, int cap)
   else if (s == WHY_ROUTE) fmt(t, cap, "The phone is on the car's Wi-Fi but cannot reach this app. Turn on Bluetooth internet sharing on the phone, and Bluetooth as the car's internet.");
   else if (s == WHY_SILENT) fmt(t, cap, "The phone does not go on. Unlock it and look for a question from Android Auto.");
   else if (s == -5 || s == -10) fmt(t, cap, "The phone's Wi-Fi is off. Turn it on.");
-  else if (hotspot_on() == 1 || hotspot_on() == 4) fmt(t, cap, "By cable, or wireless: that needs the car's Wi-Fi hotspot, which is off.");
+  else if (off && stage == NOTHING && hotspot_on() == 1 && !hotspot_left_off()) fmt(t, cap, "By cable, or wireless: the phone starts by itself when its Bluetooth connects, and turns the car's hotspot on. The first time, remove the car from the phone's Bluetooth and pair it again now.");
+  else if (off) fmt(t, cap, "By cable, or wireless: that needs the car's Wi-Fi hotspot, which is off.");
   else if (hotspot_on() == 3) fmt(t, cap, "The car's Wi-Fi hotspot is being turned on ...");
+  else if ((s == -3 || s == -11 || s == -2) && seeks) fmt(t, cap, "The phone did not get onto the car's Wi-Fi yet. The next of %d ways is tried by itself, up to ten minutes ...", GUESSES);
   else if (s == -3 || s == -11 || s == -2) fmt(t, cap, "The phone did not get onto the car's Wi-Fi. Is the car's hotspot on? See Settings, Wireless.");
   else if (s < 0) fmt(t, cap, "The phone did not start Android Auto (%d). The log says more.", s);
-  else fmt(t, cap, "By cable, or wireless: the phone starts by itself when its Bluetooth connects. Connected already? Turn the phone's Bluetooth off and on.");
+  else fmt(t, cap, "By cable, or wireless: the phone starts by itself when its Bluetooth connects. The first time, remove the car from the phone's Bluetooth and pair it again now.");
   return 1;
 }
 

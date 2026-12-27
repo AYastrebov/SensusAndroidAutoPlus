@@ -30,7 +30,7 @@ You need a Sensus **IHU 3.2** that has the car's own Android Auto, and an Androi
 
 **By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open Android Auto+. If nothing happens, try the car's other USB socket. Accept what the phone asks the first time.
 
-**Wireless:** pair the phone with the car and turn on the car's Wi-Fi hotspot (the app has a button for it). Android Auto starts when the phone's Bluetooth connects.
+**Wireless:** open the app and pair the phone with the car. Paired already? Remove it and pair it again, once. Android Auto then starts when the phone's Bluetooth connects.
 The first time, open the app and then turn the phone's Bluetooth off and on.
 [More about it, and the older way](docs/DETAILS.md#wireless).
 
