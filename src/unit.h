@@ -59,6 +59,8 @@ typedef struct {
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
   int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card */
   int hotspot_tried;                                   /* how many guesses at the address of the hotspot's radio were wrong, see bt.c */
+  int live_dpi;                                        /* how large things are on the live map; 140 is what was seen in a car */
+  int map_theme;                                       /* what the phone is asked to draw the driver display's map in. 0: day and night as the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
 } settings;
 extern settings g_set;
 void settings_load(void);

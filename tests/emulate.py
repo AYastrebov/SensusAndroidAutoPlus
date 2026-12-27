@@ -2251,6 +2251,19 @@ def story_115():
     check("no mark is written: the old one lies there untouched", open(mark).read() == "old", open(mark).read())
 
 
+def story_137():
+    """the live map's size and its theme are the user's: settings.txt says them, the phone is told. What cannot be is not taken"""
+    d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nlive_map_dpi = 110\r\nmap_theme = 2\r\nlive_map_dpi = 500\r\nmap_theme = 7\r\n")
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("up", session(p))
+    v = dict(unpb(one(p.services[11][1], 4))); more = dict(unpb(v[11]))
+    check("the live map is offered at the size that was chosen", v[5] == 110, v)
+    check("and the phone is asked to draw it dark", more.get(4) == 2, more)
+    check("the big picture is not", 4 not in dict(unpb(dict(unpb(one(p.services[1][1], 4))).get(11, b""))))
+    check("a size and a theme that cannot be, further down in the file, are not taken", "live_map_dpi" in the_log() and "map_theme" in the_log(), [l for l in the_log().splitlines() if "[settings]" in l][-4:])
+    unplug(); advance(2500)
+
+
 def story_117():
     """the live map on a 3.2 looks as it does on a 3.0: our small card in place of the phone's, and room for the gauges"""
     live_map(7)

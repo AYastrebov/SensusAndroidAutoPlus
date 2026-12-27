@@ -246,13 +246,14 @@ void session_open(int wireless)
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
   map_wide = g_set.map == MAP_LIVE;
   c.map_w = map_wide ? AA_MAP_LIVE_W : AA_MAP_H;
+  c.map_theme = g_set.map_theme;
   map_wide = map_wide && c.map_dpi;
   map_ours = map_wide && old_unit();                   /* a 3.2 has the same map, and shows it with map.c and plane.c */
   c.map_ahead = map_ours ? 2 : map_wide ? 3 : 1;       /* the faster units take one more, and pass over what is late */
   map_over = 0; map_quiet = 0; turn_ours = 0;
   if (map_wide) {                                      /* seen in a car with a 3.0 */
     c.map_beside = 1;
-    c.map_dpi = 140;
+    c.map_dpi = g_set.live_dpi;
     c.map_edge_x = 80; c.map_edge_top = c.map_edge_y = 44;     /* the gauges lie over both sides, and the car cuts some rows off above and below: measured on photographs */
     turn_ours = !g_set.map_card && !turn_refused;
     if (turn_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
