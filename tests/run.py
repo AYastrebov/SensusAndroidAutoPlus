@@ -12,6 +12,7 @@ run["page"] = [os.path.join(HERE, "tests", "page.py")]
 run["3.0 picture"] = [os.path.join(HERE, "tests", "graph30.py")]
 run["page on 5.1"] = [os.path.join(HERE, "tests", "page51.py")]
 run["surface"] = [os.path.join(HERE, "tests", "clusterout.py")]
+run["letters"] = [os.path.join(HERE, "tests", "letters_test.py")]
 run["map thread"] = [os.path.join(HERE, "tests", "cluster_test.py")]
 run["map colours"] = [os.path.join(HERE, "tests", "convert.py")]
 ps = {k: subprocess.Popen([sys.executable] + v, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=dict(os.environ, CPU=k.split()[0])) for k, v in run.items() if os.path.exists(v[0])}

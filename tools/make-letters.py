@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Writes src/letters.h: the letters and the turn signs for the line on the driver display (src/strip.c), as shades of 0 to 15, two to a
-byte. The unit's own fonts are out of reach there.  python tools/make-letters.py <Roboto-Medium.ttf>. Needs pillow."""
+byte. The unit's own fonts are out of reach there.  python tools/make-letters.py <Roboto-Medium.ttf>. Needs pillow.
+The font file has to be the whole one (as in an Android SDK, platforms/android-28/data/fonts): the one for web pages has Western
+European letters only, and what it lacks was drawn as an empty box, as "Skr▯▯ w lewo" in a car. A letter the font lacks is now left
+out, so that strip.c draws a question mark, and it is said here."""
 import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIGN = 60
-LINES = [("small", 25, 32, 24, list(range(0x20, 0x7F)) + list(range(0xA0, 0x180)) + [0x2013, 0x2019, 0x2026]),      # name, size, height, where the letters stand
+LINES = [("small", 25, 32, 24, list(range(0x20, 0x7F)) + list(range(0xA0, 0x180)) + [0x218, 0x219, 0x21A, 0x21B]      # Latin, with the Romanian letters
+          + list(range(0x384, 0x3CF)) + list(range(0x400, 0x460)) + [0x490, 0x491] + [0x2013, 0x2019, 0x2026]),      # Greek, Cyrillic      # name, size, height, where the letters stand
          ("large", 36, 40, 32, list(range(0x20, 0x7F)) + [0x2026])]
 
 
@@ -30,8 +34,10 @@ def main(path):
         write("sign_shade", signs)
         for name, size, high, base, codes in LINES:
             font = ImageFont.truetype(path, size)
-            data, table = [], []
+            data, table, lacking = [], [], []
+            box = bytes(font.getmask("\uffff"))               # what the font draws for a letter it does not have
             for c in codes:
+                if bytes(font.getmask(chr(c))) == box and box: lacking.append(c); continue
                 w = max(1, round(font.getlength(chr(c)))) + 2    # a point on each side for what sticks out
                 im = Image.new("L", (w, high), 0)
                 ImageDraw.Draw(im).text((1, base), chr(c), 255, font, "ls")
@@ -42,6 +48,8 @@ def main(path):
             f.write("};\n")
             write(name + "_shade", data)
             print(name, len(table), "letters,", len(data), "bytes")
+            if lacking: print("  not in this font, left out: " + " ".join("U+%04X" % c for c in lacking))
+            if any(c < 0x180 and c not in (0xA0, 0xAD) for c in lacking): sys.exit("this font file is a part of Roboto only: take the whole one")
 
 
 main(sys.argv[1])

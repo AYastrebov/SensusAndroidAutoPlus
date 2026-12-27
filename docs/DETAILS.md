@@ -96,6 +96,8 @@ of the map when it is told so; sign, distance and street are drawn by the app in
 `map_card = 1`, 1.6 is asked for and the phone draws its card. **A 3.1 and a 3.2 have the same look**: the same is asked of the phone, and `src/plane.c` lays our card into the
 picture as it paints it. That was tried on a PC only. If the map cannot be shown, the log says why in lines with `[cluster]` and `[surface]`, and the rest goes on without it.
 
+The letters of the line with the turn are the app's own (`src/letters.h`, from Roboto Medium): Latin with all its marks, Greek and Cyrillic. Anything else is a question mark. Up to 3.1.0 the letters with marks beyond Western Europe were empty boxes, as a car showed with Polish, because they were made from a font file that lacked them; `tests/letters_test.py` looks for that.
+
 ## The small view
 Above the phone's picture, where the car itself takes the touches, stands the next turn while the phone guides (sign, distance, road), otherwise the song with its cover, otherwise the name of the app.
 
