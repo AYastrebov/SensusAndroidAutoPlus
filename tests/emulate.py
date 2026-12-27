@@ -231,6 +231,7 @@ class Usb:                                             # aoap.dll and the bus, a
 
 
 class Air:                                             # the Wi-Fi network: what the phone's address answers
+    sessions, layers = 0, {}                           # the firewall's, and who has made which sublayer
     gateway, server, phone, open, tried, blocked, silent = "", False, None, False, 0, False, False
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
     server_ip = ""                                     # the address that answers when it is not the gateway (a module in between)
@@ -257,6 +258,7 @@ class Blue:                                            # btapi4.dll as read, wit
 
 
 class Ask:                                             # IPILib.dll and NStandardLib.dll as read: Telematics is asked, and the answer comes to this process's queue
+    mode, modes, told, obeys, slow = 2, 0, [], True, 0     # what the car's Wi-Fi does; how often asked; what it has been told to do; whether it does
     answer, asked, result, hangs, made, box, inbox, marked, taken = None, 0, 0, False, 0, 0, [], False, 0
 
     def packed(name, key, code=0x40B, band=1, state=1, size=0x70, kind=4):
@@ -712,11 +714,15 @@ def on_call(_uc, at, _size, _):
     elif n == "waveInClose": Car.mic_open = 0; Car.mic_add.clear()
     elif n == "waveInAddBuffer": Car.mic_add.append(arg(1))
     # the firewall, and the unit's network framework
-    elif n == "FwpmEngineOpen0": assert u32(arg(3) + 24) == 1, "not a dynamic session"; w32(arg(4), 0x6000)
-    elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
+    elif n == "FwpmEngineOpen0": assert u32(arg(3) + 24) == 1, "not a dynamic session"; Air.sessions += 1; w32(arg(4), 0x6000 + Air.sessions)
+    elif n == "FwpmSubLayerAdd0":
+        assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"; k = bytes(uc.mem_read(arg(1), 16))
+        if k in Air.layers: r = 0x80320009
+        else: Air.layers[k] = arg(0)
     elif n == "FwpmFilterAdd0":
         a, c = arg(1), u32(arg(1) + 84)
         assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and u32(c + 28 + 20) == 2, "the rule"
+        if Air.layers.get(bytes(uc.mem_read(a + 56, 16))) != arg(0): return 0x8032000C      # a sublayer of another session, as in the car
         layer, which, port = u32(a + 40), u32(c + 28), u32(c + 28 + 24)
         assert (layer, which, port) in ((0xc38d57d1, 0xc35a604d, 5277), (0xe1cd9fe7, 0x0c1ba1af, 5288)), "out to a port of others, or in to one of ours"
         if port == 5277: Air.rule = True
@@ -766,7 +772,14 @@ def on_call(_uc, at, _size, _):
             m = Ask.inbox.pop(0); assert len(m) <= cap; uc.mem_write(to, m); w32(got, len(m)); return 0
         return pause("the queue", now + arg(4), lambda: bool(Ask.inbox), bring)
     elif n.startswith("?RequestTelematicsCommand@IPI_Unknown"):
-        assert Ask.made and Ask.box and arg(0) == by_name["?IPI_APLNAME_TELEMATICS@@3VNString@@B"] | 1 and [arg(i) for i in range(1, 7)] == [0x40B, 0, 0, 0, 0, 0], "it only reads"
+        assert Ask.made and Ask.box and arg(0) == by_name["?IPI_APLNAME_TELEMATICS@@3VNString@@B"] | 1 
+        if arg(1) == 0x400:
+            assert [arg(i) for i in range(2, 6)] in ([0, 0, 0, 0], [0, 0, 2, 4])
+            if arg(4): Ask.told.append(u32(arg(6))); Ask.mode = u32(arg(6)) if Ask.obeys else Ask.mode
+            else: Ask.modes += 1
+            if Ask.mode is not None: Ask.inbox.append(struct.pack("<IIHiIIIIII", 0x100A, 0x222, 3, 0, 0x400, 0, 4, 4, 4, Ask.mode))
+            return 0
+        assert [arg(i) for i in range(1, 7)] == [0x40B, 0, 0, 0, 0, 0], "it only reads"
         Ask.asked += 1; Ask.marked = os.path.exists(os.path.join(DATA, "hotspot.try")); r = Ask.result
         if Ask.hangs: return pause("Telematics", now + 10 ** 9, lambda: False, lambda: 0)
         if Ask.answer and not r: Ask.inbox += Ask.answer if isinstance(Ask.answer, list) else [Ask.answer]
@@ -2269,7 +2282,7 @@ def story_120():
     kept = open(os.path.join(DATA, "settings.txt")).read()
     check("they are kept as typed", "hotspot_name = %s\n" % NAME in kept and "hotspot_password = %s\n" % KEY in kept, kept)
     check("no mark is left", not os.path.exists(os.path.join(DATA, "bluetooth.try")))
-    advance(1000); check("the page says what has to be on", "Bluetooth internet sharing" in props["detail"], props["detail"])
+    advance(1000); check("the page says what has to be on", "Turn the phone's Bluetooth off and on" in props["detail"], props["detail"])
 
     last = lambda k: [dict(f) for x, f in Blue.messages() if x == k]
     text = lambda f, i: f[i].decode() if isinstance(f[i], bytes) else f[i]
@@ -2337,13 +2350,13 @@ def story_122():
     advance(3000); check("an empty answer, one to something else and a foreign message are nothing", props["airState"] == 0 and not Blue.calls and props["airName"] == "")
     Ask.answer = Ask.packed(NAME, KEY); check("asked again, it answers", until(lambda: props["airState"] == 1, 12000) and Ask.asked == 2, Ask.asked)
     check("name and password are kept, and the page knows them", "hotspot_name = %s\n" % NAME in settings_text() and "hotspot_password = %s\n" % KEY in settings_text() and props["airKey"] == KEY, settings_text())
-    check("the service for phones is there without a finger lifted", until(lambda: Blue.record, 9000)); advance(20000); check("the queue is given back, and it is not asked again", not Ask.box and Ask.asked == 2, (Ask.box, Ask.asked))
+    check("the service for phones is there without a finger lifted", until(lambda: Blue.record, 9000)); advance(20000); check("it is not asked for them again, and seldom whether the hotspot is on", Ask.asked == 2 and Ask.modes == 2 and props["airMode"] == 2, (Ask.asked, Ask.modes, props["airMode"]))
     last = lambda k: [dict(f) for x, f in Blue.messages() if x == k]
     Blue.event(1); ok = until(lambda: Blue.open and last(1), 5000); Blue.says(2); check("a phone gets both", ok and until(lambda: last(3), 3000) and (last(3)[0][1].decode(), last(3)[0][2].decode()) == (NAME, KEY), last(3))
     Ask.answer = Ask.packed(NAME, NEW); Blue.says(6, (1, -3 & (1 << 64) - 1)); check("the phone does not get onto it: the car is asked whether it has changed", until(lambda: Ask.asked == 3 and props["airKey"] == NEW, 9000), (Ask.asked, props["airKey"] == NEW, "\n".join(x for x in the_log().split("\n") if "[hotspot]" in x or "[bt]" in x)[-2600:]))
     check("and the phone, which still holds the service, is asked again", until(lambda: len(last(1)) == 2, 9000) and Blue.open); Blue.says(2)
     check("with the new password", until(lambda: len(last(3)) == 2, 3000) and last(3)[1][2].decode() == NEW, last(3)); Blue.says(6, (1, 0)); Air.knock = "192.168.44.87"
-    ok = until(lambda: Air.open, 5000); p = Air.phone; check("it connects, and it goes up to the pictures", ok and session(p), (props["head"], the_log()[-1200:]))
+    ok = until(lambda: Air.open, 5000); p = Air.phone; check("it connects, and it goes up to the pictures", ok and session(p), (props["head"], the_log()[-1200:])); check("the queue is given back", until(lambda: not Ask.box, 3000))
     n = len(Blue.calls); emit("command(int,int)", 1, 0); advance(3000); emit("command(int,int)", 19, 0); advance(2000); a = Ask.asked; advance(30000); check("switched off: the car is not asked", Ask.asked == a)
     emit("command(int,int)", 19, 1); check("on again: it is", until(lambda: Ask.asked == a + 1 and props["airState"] == 1, 3000), (Ask.asked, a))
     t = the_log(); check("neither is in the log", not [x for x in ("V90", "geheim", NEW, "9c:8d", "9C:8D") if x in t]); check("how it went is", "the car's answer: name and password are there, new ones" in t and "the car answers: result 0, 0, 4, 4, 112 bytes" in t, t[-1500:])
@@ -2380,6 +2393,21 @@ def story_125():
     """a Bluetooth that has ended the last run stays left alone, although the car tells its hotspot"""
     open(os.path.join(DATA, "bluetooth.try"), "w").close(); Ask.answer = Ask.packed("Car", "12345678"); start(); place(4)
     check("the car tells it", until(lambda: props["airState"] == 1, 9000)); advance(20000); check("the Bluetooth is not touched", not Blue.calls and "Wireless is left alone" in props["detail"], (Blue.calls, props["detail"]))
+
+
+def story_126():
+    """the car's hotspot is off: said, and turned on when the user says so, never by itself"""
+    Air.adapters = [("198.18.34.1", "198.18.32.1")]; Air.module = bytes.fromhex("9c8d7c6b5a40"); Air.gateway = "198.18.32.1"
+    Ask.answer = Ask.packed("Car", "12345678", state=0); Ask.mode = 1; start(); place(4)
+    check("it is known to be off", until(lambda: props["airMode"] == 1, 12000), props["airMode"]); check("and said", until(lambda: "which is off" in props["detail"], 9000), props["detail"])
+    check("both rules are in the firewall", until(lambda: Air.let_in and Air.rule, 9000) and "8032000c" not in the_log(), (Air.let_in, Air.rule))
+    advance(60000); check("nothing is changed by itself, and it is looked at now and then", not Ask.told and 4 <= Ask.modes <= 9, (Ask.told, Ask.modes))
+    Ask.obeys = False; emit("command(int,int)", 20, 1); check("the user taps: the car is told, once", until(lambda: Ask.told == [2], 3000) and until(lambda: props["airMode"] == 3, 2000), (Ask.told, props["airMode"]))
+    check("the car does not do it: said", until(lambda: props["airMode"] == 4, 25000) and Ask.told == [2], (Ask.told, props["airMode"]))
+    Ask.obeys = True; emit("command(int,int)", 20, 1); check("another tap, and it does", until(lambda: props["airMode"] == 2, 5000) and Ask.told == [2, 2], (Ask.told, props["airMode"]))
+    check("then what is left to do is said", until(lambda: "Turn the phone's Bluetooth off and on" in props["detail"], 9000), props["detail"]); emit("command(int,int)", 20, 1); advance(3000); check("on already: nothing", Ask.told == [2, 2])
+    Ask.mode = 1; check("somebody turns it off: seen, and left so", until(lambda: props["airMode"] == 1, 70000) and Ask.told == [2, 2], (Ask.told, props["airMode"]))
+    Blue.event(1); check("a phone that comes all the same is served", until(lambda: Blue.open, 5000))
 
 
 def story_110():

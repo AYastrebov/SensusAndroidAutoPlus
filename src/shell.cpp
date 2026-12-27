@@ -191,6 +191,7 @@ public:
     case 11: g_set.display = v; break;
     case 12: g_set.map = v; if (v == MAP_LIVE) { g_set.display = 2; plane_dare(); clusterout_dare(); } break;     /* the page's one switch: the turns and the live map */
     case 14: g_set.full = v; break;
+    case 20: LOG("[view] the user turns the car's hotspot on"); hotspot_turn_on(); return;
     case 19: g_set.start_by_phone = v; bt_dare(); if (v) hotspot_ask(); break;
     case 15: if (v < 60 || v > 400) return; g_set.dpi = v; break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
@@ -429,13 +430,13 @@ private:
     if (shown != 1 && logs_seen != log_count) { logs_seen = log_count; log_tail(lines, sizeof lines, 14); set("lines", lines); }
   }
 
-  static int airNow() { return (int)(hotspot_changes & 0xFFFF) << 3 | hotspot_state() << 1 | bt_lost(); }
+  static int airNow() { return (int)(hotspot_changes & 0xFFFF) << 6 | hotspot_on() << 3 | hotspot_state() << 1 | bt_lost(); }
   void showSettings()
   {
     told_size = g_set.resolution;
     set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", old_unit() ? clusterout_held() : plane_held()); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
     set("airOn", g_set.start_by_phone); set("airName", g_set.hotspot_name); set("airKey", g_set.hotspot_key); set("airMac", g_set.hotspot_mac);
-    airTold = airNow(); set("airState", airTold >> 1 & 3); set("airLost", airTold & 1);
+    airTold = airNow(); set("airState", airTold >> 1 & 3); set("airLost", airTold & 1); set("airMode", airTold >> 3 & 7);
     set("version", APP_VERSION);
   }
 

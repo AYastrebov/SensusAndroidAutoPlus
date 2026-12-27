@@ -89,8 +89,8 @@ static void report(const char *when)
   int n = net_ours(p, 8), o = 0;
   t[0] = 0;
   for (int i = 0; i < n; i++) o += fmt(t + o, (int)sizeof t - o, "%s%u.%u.* (kind %d)", i ? ", " : "", p[i].ip & 255, p[i].ip >> 8 & 255, p[i].kind);      /* the net, not the address */
-  LOG("[bt] %s: on %d, name %d letters, password %d, radio's address %s, module among the neighbours %d, service up %d, port open %d, stage: %s, last trouble %d; phones asked %u, turned away %u, opened %u, frames %u; a cable or session or rest in the way %d",
-      when, g_set.start_by_phone, (int)strlen(g_set.hotspot_name), (int)strlen(g_set.hotspot_key), g_set.hotspot_mac[0] ? "known" : "to be guessed", net_module(m), up, net_waits(), names[stage], trouble, asked, turned_away, opened, frames, !usb_free());
+  LOG("[bt] %s: on %d, name %d letters, password %d, radio's address %s, module among the neighbours %d, hotspot %d (0 not known, 1 off, 2 on), service up %d, port open %d, stage: %s, last trouble %d; phones asked %u, turned away %u, opened %u, frames %u; a cable or session or rest in the way %d",
+      when, g_set.start_by_phone, (int)strlen(g_set.hotspot_name), (int)strlen(g_set.hotspot_key), g_set.hotspot_mac[0] ? "known" : "to be guessed", net_module(m), hotspot_on(), up, net_waits(), names[stage], trouble, asked, turned_away, opened, frames, !usb_free());
   LOG("[bt] this unit's %d networks: %s; the way that has worked: kind %d", n, t[0] ? t : "none", g_set.hotspot_kind - 1);
 }
 int bt_on(void) { return g_set.start_by_phone && g_set.hotspot_name[0] && strlen(g_set.hotspot_key) >= 8; }
@@ -360,9 +360,11 @@ int bt_tells(char *t, int cap)
   else if (s == WHY_ROUTE) fmt(t, cap, "The phone is on the car's Wi-Fi but cannot reach this app. Turn on Bluetooth internet sharing on the phone, and Bluetooth as the car's internet.");
   else if (s == WHY_SILENT) fmt(t, cap, "The phone does not go on. Unlock it and look for a question from Android Auto.");
   else if (s == -5 || s == -10) fmt(t, cap, "The phone's Wi-Fi is off. Turn it on.");
+  else if (hotspot_on() == 1 || hotspot_on() == 4) fmt(t, cap, "By cable, or wireless: that needs the car's Wi-Fi hotspot, which is off.");
+  else if (hotspot_on() == 3) fmt(t, cap, "The car's Wi-Fi hotspot is being turned on ...");
   else if (s == -3 || s == -11 || s == -2) fmt(t, cap, "The phone did not get onto the car's Wi-Fi. Is the car's hotspot on? See Settings, Wireless.");
   else if (s < 0) fmt(t, cap, "The phone did not start Android Auto (%d). The log says more.", s);
-  else fmt(t, cap, "By cable, or wireless: the phone starts by itself. Its Bluetooth, Wi-Fi and Bluetooth internet sharing have to be on.");
+  else fmt(t, cap, "By cable, or wireless: the phone starts by itself when its Bluetooth connects. Connected already? Turn the phone's Bluetooth off and on.");
   return 1;
 }
 

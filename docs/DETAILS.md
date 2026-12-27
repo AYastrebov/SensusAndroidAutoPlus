@@ -28,10 +28,14 @@ Only one program at a time can use the 3.0's decoder. While Android Auto+ shows 
 lines with `[graph]` and `[video]` tell what the unit's filters and its display said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
 
 ## Wireless
-New in 3.2.0-beta, without any typing since 3.3.0-beta, and not seen in a car yet. The phone starts it by itself, as in new cars; nothing has to be started on it.
+New in 3.2.0-beta, without any typing since 3.3.0-beta. In a car the hotspot's name and password have been seen to come; a phone has not yet connected. The phone starts it by itself, as in new cars; nothing has to be started on it.
 
-1. Pair the phone with the car. On the phone, turn on Bluetooth internet sharing (*Bluetooth tethering*).
-2. In the car, choose Bluetooth as the internet connection and turn on the car's own Wi-Fi hotspot.
+1. Pair the phone with the car.
+2. Turn on the car's own Wi-Fi hotspot, in the car's settings or with *Turn on hotspot* in the app. While it is on, the car is in no other Wi-Fi network, so not in the phone's either.
+3. The first time, open the app and then turn the phone's Bluetooth off and on: the phone looks for the service when its Bluetooth connects. If nothing happens, remove the car from the
+   phone's Bluetooth list and pair it again while the app is open.
+
+If the phone gets onto the hotspot but not to the app, turn on Bluetooth internet sharing on the phone (*Bluetooth tethering*) and choose Bluetooth as the car's internet connection.
 
 There is nothing to type: the app asks the car for the hotspot's name and password (`src/hotspot.c`), with the same question as the car's own Wi-Fi page, which only reads. *Settings*, *Wireless* shows the
 name once it is there. If the car does not answer, open the Wi-Fi hotspot page in the car's settings once while the app runs, and the app reads it there. Only if that fails too is there a button *By hand*.

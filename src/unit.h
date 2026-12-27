@@ -110,6 +110,8 @@ void hotspot_start(void);
 void hotspot_end(void);
 void hotspot_ask(void);                                /* once more */
 extern volatile unsigned hotspot_changes;              /* grows when the car has told another one */
+int hotspot_on(void);                                  /* 0 not known, 1 off, 2 on, 3 being turned on, 4 off, and turning it on has not worked */
+void hotspot_turn_on(void);                            /* the user has tapped that */
 int hotspot_state(void);                               /* 0 being asked, 1 the car has told it, 2 it has not, 3 it is not asked, as that has ended the last run */
 
 /* ---- session.c: the protocol core and everything it is connected to ---- */

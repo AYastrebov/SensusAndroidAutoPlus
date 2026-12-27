@@ -7,6 +7,9 @@
  *                +0 0x100a, +4 number and +8 instance (16 bits) of the sender, then packed: +10 result, +14 command, +18, +22, +26 kind (0xe0: an error), +30 length, +34 data
  *   its data:    0x70 bytes: +0 devices, +4 the name (33), +0x25 the password (65), +0x68 the band, +0x6c the state
  *
+ * Command 0x400 in the same way tells what the car's Wi-Fi does: 0 nothing, 1 it is in somebody's network, 2 it is a hotspot; one of them at a time. With (2: set, 4 bytes, the
+ * number) it is changed, which is what the switch on the car's page does. That is done for one reason only: the user has tapped "Turn on" in this app.
+ *
  * And should that not be answered: when somebody opens the car's hotspot page, HMIManager asks WLAN.exe for the same through a memory that keeps the answer until the next
  * call, as with the voice button (wheel.c). It is only read: a number, name and password (each its length, then 16-bit letters filled up to 4 bytes), two numbers, and a 1.
  *
@@ -14,6 +17,7 @@
 #include "unit.h"
 
 #define COMMAND 0x40bu
+#define MODE 0x400u
 #define ANSWER 0x100au
 #define QUEUE 0x2000
 static struct {
@@ -29,9 +33,15 @@ static u32 iface[512], box[64];                        /* objects of the unit's,
 static HANDLE wake;
 static volatile int state, asking, ending, again, left_alone;
 static u32 asked_at;
+enum { NAME, HOW, SWITCH };                            /* the questions */
+static int question;
+static volatile int mode = -1, wanted, refused;        /* what the car's Wi-Fi does, -1 not known; the user wants the hotspot on; that has not worked */
+static volatile u32 wanted_at;
 
 volatile unsigned hotspot_changes;
 int hotspot_state(void) { return state; }
+int hotspot_on(void) { return mode == 2 ? 2 : wanted_at ? 3 : mode < 0 || mode > 2 ? 0 : refused ? 4 : 1; }
+void hotspot_turn_on(void) { if (mode == 2 || wanted_at) return; refused = 0; wanted_at = GetTickCount() | 1; wanted = 1; if (wake) SetEvent(wake); }
 
 static void marker(wchar_t *w) { wsprintfW(w, L"%shotspot.try", g_data); }
 static void mark(int on)                               /* there while the car is being asked: found at the start, that has ended a run */
@@ -91,10 +101,11 @@ static DWORD ask(void *unused)
   (void)unused;
   u32 at = GetTickCount();
   mark(1);
-  int e = t.request(t.telematics, (int)COMMAND, 0, 0, 0, 0, 0);
+  static u32 hotspot = 2;
+  int q = question, e = q == SWITCH ? t.request(t.telematics, (int)MODE, 0, 0, 2, 4, (const u8 *)&hotspot) : t.request(t.telematics, (int)(q == HOW ? MODE : COMMAND), 0, 0, 0, 0, 0);
   if (!ending) mark(0);
-  static int told = -1;
-  if (e != told) { told = e; LOG("[hotspot] the car is asked: %d (0 is good), %u ms", e, GetTickCount() - at); }
+  static int told[3] = { -1, -1, -1 };
+  if (e != told[q] || q == SWITCH) { told[q] = e; LOG("[hotspot] the car is %s: %d (0 is good), %u ms", q == NAME ? "asked" : q == HOW ? "asked what its Wi-Fi does" : "told to turn its hotspot on", e, GetTickCount() - at); }
   __sync_synchronize();
   asking = 0;
   return 0;
@@ -104,8 +115,16 @@ static u32 word(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] 
 static int answered(const u8 *m, u32 n)
 {
   char name[34], key[66];
-  if (n < 34 || word(m) != ANSWER || word(m + 14) != COMMAND) return 0;
+  if (n < 34 || word(m) != ANSWER) return 0;
   u32 len = word(m + 30);
+  if (word(m + 14) == MODE) {
+    int now = word(m + 26) == 0xE0 || len < 4 || len > n - 34 ? -1 : (int)word(m + 34);
+    if (now != mode || now < 0) LOG("[hotspot] the car's Wi-Fi: %d (0 nothing, 1 in a network, 2 it is a hotspot); result %d, %x, %u bytes", now, (int)word(m + 10), word(m + 26), len);
+    if (now >= 0) mode = now;
+    if (mode == 2) refused = 0, wanted_at = 0;
+    return 1;
+  }
+  if (word(m + 14) != COMMAND) return 0;
   LOG("[hotspot] the car answers: result %d, %u, %u, %x, %u bytes", (int)word(m + 10), word(m + 18), word(m + 22), word(m + 26), len);
   if (word(m + 26) == 0xE0 || len < 0x70 || len > n - 34) return 0;      /* 0xE0: it went wrong, as the car's own page takes it */
   const u8 *d = m + 34;
@@ -178,15 +197,16 @@ static void overhear(void)
 static DWORD hotspot_thread(void *unused)
 {
   static u8 m[QUEUE];
-  int opened = 0, useless = 0, tries = 0;
-  u32 next = 0, since = GetTickCount();
+  int opened = 0, useless = 0, tries = 0, looks = 0;
+  u32 next = 0, look = 0, since = GetTickCount();
   (void)unused;
   for (; !ending && GetTickCount() - since < 5000; ) WaitForSingleObject(wake, 500);      /* the unit is busy with its own start */
   for (;;) {
     if (ending) { if (opened && !asking) t.close(box); ending = 2; return 0; }
-    if (again) { again = 0; next = 0; tries = 0; if (state) { state = 0; since = GetTickCount(); } }
-    if (!g_set.start_by_phone || state == 1) {         /* nothing to find out */
-      if (opened && !asking) { t.close(box); opened = 0; }
+    if (again) { again = 0; next = look = 0; tries = looks = 0; if (state) { state = 0; since = GetTickCount(); } }
+    if (wanted_at && GetTickCount() - wanted_at > 20000) { wanted = 0; wanted_at = 0; refused = 1; LOG("[hotspot] the car has not turned it on"); }
+    if (!g_set.start_by_phone || (state == 1 && (useless || left_alone || !usb_free()))) {      /* nothing to find out */
+      if (opened && !asking) { t.close(box); opened = 0; next = look = 0; }
       WaitForSingleObject(wake, 1000);
       continue;
     }
@@ -195,14 +215,17 @@ static DWORD hotspot_thread(void *unused)
       mark(1); opened = open_box(); mark(0);
       if (!opened) { useless = !t.ok; next = (now + 10000) | 1; }
     }
-    if (opened && !asking && (!next || (int)(now - next) >= 0)) {
-      asking = 1; asked_at = now | 1;
+    int q = wanted ? SWITCH : state != 1 && (!next || (int)(now - next) >= 0) ? NAME : state == 1 && (!look || (int)(now - look) >= 0) ? HOW : -1;
+    if (opened && !asking && q >= 0) {
+      asking = 1; asked_at = now | 1; question = q;
+      if (q == NAME) next = (now + (++tries < 7 ? 10000 : 60000)) | 1;
+      else if (q == HOW) look = (now + (wanted_at ? 2000 : mode != 2 && ++looks < 30 ? 10000 : 60000)) | 1;
+      else { wanted = 0; looks = 0; look = (now + 2000) | 1; }
       if (!thread_start("hotspot ask", ask, 0, 0, 251)) asking = 0;
-      next = (now + (++tries < 7 ? 10000 : 60000)) | 1;
     }
     if (opened) {
       u32 got = 0;
-      int r = t.receive(box, m, sizeof m, &got, 100);      /* 0 a message, 3 none */
+      int r = t.receive(box, m, sizeof m, &got, state == 1 && !asking ? 500 : 100);      /* 0 a message, 3 none */
       if (!r) answered(m, got);
       else if (r != 3) Sleep(100);
     } else WaitForSingleObject(wake, 100);

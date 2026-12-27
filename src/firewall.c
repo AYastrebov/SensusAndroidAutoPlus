@@ -35,9 +35,9 @@ int firewall_permit(int port, int in)
   typedef DWORD (*filter_fn)(HANDLE, const fw_filter *, void *, void *);
   static const u32 high[2] = { 0xffffffffu, 0xffffffffu };
   static const wchar_t name[] = L"AAProdigy";
-  static HANDLE engines[2];                            /* open: the rule is in force. One for each way, so that one that fails leaves the other alone */
-  HANDLE engine = engines[in];
-  if (engine) return 0;
+  static HANDLE engine;                                /* one session for both: a second one may not put rules into the first one's sublayer (8032000c, seen in a car) */
+  static int done[2];
+  if (done[in]) return 0;
   HANDLE d = dll_load("fwpuclnt.dll");
   open_fn open_it = dll_function(d, "FwpmEngineOpen0");
   close_fn close_it = dll_function(d, "FwpmEngineClose0");
@@ -51,7 +51,7 @@ int firewall_permit(int port, int in)
   u32 id[2] = { 0, 0 };
   memset(&session, 0, sizeof session); memset(&layer, 0, sizeof layer); memset(&rule, 0, sizeof rule); memset(when, 0, sizeof when);
   session.name = session.text = name; session.flags = 1;     /* dynamic */
-  DWORD e = open_it(0, 10, 0, &session, &engine);
+  DWORD e = engine ? 0 : open_it(0, 10, 0, &session, &engine);
   if (e) { engine = 0; LOGE("[net] the firewall cannot be spoken to: %x", e); return (int)e; }
   layer.key = OUR_SUBLAYER; layer.name = layer.text = name; layer.weight = 0xffff;
   e = add_layer(engine, &layer, 0);
@@ -68,7 +68,7 @@ int firewall_permit(int port, int in)
     e = add_rule(engine, &rule, 0, id);
   }
   LOG("[net] leave for connections %s port %d: %x (0 is good), rule %u", in ? "in to our" : "to", port, e, id[0]);
-  if (e) { close_it(engine); engine = 0; }
-  engines[in] = engine;
+  done[in] = !e;
+  if (!done[0] && !done[1]) { close_it(engine); engine = 0; }
   return (int)e;
 }
