@@ -48,6 +48,9 @@ typedef struct {
   int map, map_dpi;                                    /* a small map there, drawn by the phone, 1: when no route runs, 2: always, MAP_LIVE: a live one instead, see plane.c; how large things are on it */
   int protocol;                                        /* version 1.x is asked for; with the live map on an IHU 3.0 it is 4.3, see session_open */
   char bluetooth[20], phone_address[20];
+  int start_by_phone;                                  /* 1: the phone may start it over Bluetooth, once the car's hotspot below is known */
+  int hotspot_kind;                                    /* by which kind of our addresses a phone has reached us, see net_place, plus 1; 0: not known */
+  char hotspot_name[33], hotspot_key[64], hotspot_mac[18];     /* the car's own hotspot. Never in the log */
   int portrait;                                        /* 1: an upright picture is asked for, 720x1280, of which more fits this screen. Not tried in a car */
   int small_layout;                                    /* 1: the phone is asked to lay itself out for the small view */
   int full;                                            /* 1: full screen by itself when it is opened and when the car starts */
@@ -59,6 +62,7 @@ typedef struct {
 extern settings g_set;
 void settings_load(void);
 void settings_save(void);
+void settings_hotspot(int field, const char *text);    /* 0 its name, 1 the password, 2 the address of its radio */
 int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
 
 /* ---- usb.c ---- */
@@ -67,16 +71,38 @@ void usb_end(void);                                    /* the app leaves */
 void usb_retry(void);                                  /* the user wants another try */
 void usb_wake(void);                                   /* there is something to send */
 enum { PHONE_NONE, PHONE_OURS, PHONE_CARS, PHONE_COMING };
+int usb_free(void);                                     /* 1: a phone may come over Wi-Fi: no cable, no session, and nobody has ended one on purpose */
 int usb_phone(void);                                   /* the phone on the cable: none as an accessory, ours, the car's own Android Auto has it, or it is on its way from that one to us */
 
 /* ---- net.c: the same without a cable; firewall.c, permit.cpp: the leave for it ---- */
-int firewall_permit(int port);
+void net_start(void);                                   /* once, before all the others */
+int firewall_permit(int port, int in);
 int permit_ask(const char *host);
 int net_find(char *text, int cap);
 int net_open(void);
 int net_read(u8 *p, int cap, u32 ms);
 int net_write(const u8 *p, int len);
 void net_close(void);
+typedef struct { int kind; u32 ip; char text[16]; } net_place;     /* kind 0: an address in a network with a gateway, 1: on the car's own bus, 2: another, 3: without a gateway */
+int net_ours(net_place *to, int most);
+int net_module(u8 *mac);
+int net_port(void);
+void net_knocks(void);                                 /* for the log: who is at the port */
+int net_waits(void);                                   /* 1: the port is open */
+int net_listen(void);
+void net_shut(void);
+int net_accept(int wanted, int *kind);
+
+/* ---- bt.c: the phone starts it by itself ---- */
+void bt_start(void);
+void bt_end(int ms);                                   /* the app leaves: its service is taken away, and that is waited for so long */
+void bt_dare(void);                                    /* the user has set it up, or switched it on */
+void bt_again(void);                                   /* the user wants another try */
+int bt_on(void);                                       /* 1: it is set up and switched on */
+int bt_expects(void);                                  /* 1: a phone has been told to connect to us */
+void bt_connected(int kind);                           /* it has */
+void bt_over(void);                                    /* that session is over: the phone is asked once more as soon as usb_free() says so */
+int bt_tells(char *text, int cap);                     /* 1: how it stands, for the screen */
 
 /* ---- session.c: the protocol core and everything it is connected to ---- */
 void session_start(void);                              /* once */

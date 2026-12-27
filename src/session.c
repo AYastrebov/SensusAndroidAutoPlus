@@ -56,7 +56,7 @@ static void show_stage(int stage, const char *why)
   if (stage != AA_FAILED) goto out;
   if (has(why, "alert 4") || has(why, "authenti") || has(why, "certificate"))
     fmt(d, sizeof d, "The phone did not accept the %s. The log has its answer.", session_built_in() ? "app's own certificate" : "certificate from your USB stick");
-  else if (by_air && has(why, "no answer to our greeting")) {   /* its server is still busy with a visitor that has gone */
+  else if (by_air && !bt_on() && has(why, "no answer to our greeting")) {   /* its server is still busy with a visitor that has gone */
     silent = 1;
     fmt(d, sizeof d, "The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again.");
   }

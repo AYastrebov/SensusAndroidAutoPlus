@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..40, 101..119> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..40, 101..121> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -235,6 +235,25 @@ class Air:                                             # the Wi-Fi network: what
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
     server_ip = ""                                     # the address that answers when it is not the gateway (a module in between)
     hop2 = ""                                          # what a time-to-live-2 echo finds (the phone behind the module); "" = no reply
+    sockets, sock, door, knock, let_in, away, guest = 0x900, 0, 0, "", False, 0, 0     # the last made; the phone's; where others can connect; the address of ours somebody has connected to; the rule for it; turned away
+    half = False                                       # a phone gets through to us, our answer not to it
+    adapters = None                                    # (address, gateway) of the unit's networks, when they are not as gateway says
+    module = b""                                       # the module's hardware address among the neighbours
+
+
+class Blue:                                            # btapi4.dll as read, with a phone that opens our service
+    started, user, cb, service, record, credits, given, open, calls, heard, error, held = 0, 0, 0, None, None, 0, 0, False, [], b"", 0, False
+
+    def event(kind, data=b"", state=0):
+        a = alloc(0x60 + len(data) + 4); uc.mem_write(a, b"\0" * 0x60 + data)
+        w32(a, 0xAAAAAA00 | kind, state, Blue.ours, 0); uc.mem_write(a + 0x10, struct.pack("<H", len(data))); w32(a + 0x14, a + 0x60); later(Blue.cb, a)
+
+    def says(kind, *fields): d = pb(*fields); Blue.given -= 1; assert Blue.given >= 0, "more than the credits allow"; Blue.event(5, struct.pack(">HH", len(d), kind) + d)
+
+    def messages():
+        out, b = [], Blue.heard
+        while b: n, k = struct.unpack(">HH", b[:4]); out.append((k, unpb(b[4:4 + n]))); b = b[4 + n:]
+        return out
 
 
 class Decoder:
@@ -510,11 +529,46 @@ def on_call(_uc, at, _size, _):
         if hop: uc.mem_write(arg(5), bytes(int(x) for x in hop.split("."))); w32(arg(5) + 4, 11013); r = 1   # ICMP_ECHO_REPLY: Address, then IP_TTL_EXPIRED_TRANSIT
     elif n == "IcmpCloseHandle": r = 1
     elif n == "WSAGetLastError": r = Air.error
-    elif n == "socket": r = 0x900
-    elif n == "closesocket": Air.open = False
+    elif n == "socket": Air.sockets += 1; r = Air.sockets
+    elif n == "closesocket":
+        if arg(0) == Air.door: Air.door = 0
+        elif arg(0) == Air.sock: Air.open = False
+        elif arg(0) == Air.guest: Air.away += 1
+    elif n == "bind": fam, port, ip = struct.unpack(">HHI", uc.mem_read(arg(1), 8)); assert (fam, port, ip) == (0x200, 5288, 0); Air.door = arg(0)
+    elif n == "listen": assert arg(0) == Air.door
+    elif n == "accept":
+        r = 0xFFFFFFFF; Air.error = 10035; assert arg(0) == Air.door
+        if Air.knock and Air.let_in: Air.sockets += 1; r = Air.guest = Air.sockets; Air.at, Air.knock = Air.knock, ""; uc.mem_write(arg(1), struct.pack(">HH", 0x200, 40000) + bytes((192, 168, 5, 9)))
+    elif n == "getsockname": uc.mem_write(arg(1), struct.pack(">HH", 0x200, 5288) + bytes(int(x) for x in Air.at.split("."))); Air.sock, Air.phone, Air.open = arg(0), new_phone(), True
+    elif n == "GetTcpTable":
+        rows = [(2, 0x5E15), (4, 0x5E15), (5, 0xA814)][:3 if Air.half else 1]; assert u32(arg(1)) >= 4 + 20 * len(rows); port = {0x5E15: 5288}
+        w32(arg(0), len(rows))
+        for i, (state, p) in enumerate(rows): p = port.get(p, p); w32(arg(0) + 4 + 20 * i, state, 0, p >> 8 | (p & 255) << 8, 0, 0)
+    elif n == "GetIpNetTable":
+        rows = [(3, 6, b"\2\2\2\2\2\2\0\0", "192.168.44.1", 3)] + ([(2, 6, Air.module + b"\0\0", "198.18.32.1", 3)] if Air.module else [])
+        assert u32(arg(1)) >= 4 + 24 * len(rows); w32(arg(0), len(rows))
+        for i, (k, ln, mac, ip, kind) in enumerate(rows): uc.mem_write(arg(0) + 4 + 24 * i, struct.pack("<II", k, ln) + mac + bytes(int(x) for x in ip.split(".")) + struct.pack("<I", kind))
+    # the car's Bluetooth library
+    elif n == "BT_Startup": Blue.calls.append(n); r = Blue.error; Blue.started += not r; Blue.marked = os.path.exists(os.path.join(DATA, "bluetooth.try"))
+    elif n == "BT_Cleanup": Blue.calls.append(n); Blue.started -= 1; assert Blue.started == 0 and not Blue.service and not Blue.user
+    elif n == "BTRF_RegisterUser": assert Blue.started; Blue.cb = arg(0); Blue.user = 1; w32(arg(1), 0x51)
+    elif n == "BTRF_DeregisterUser": assert arg(0) == 0x51 and not Blue.service; Blue.user = 0
+    elif n == "BTRF_RegisterServerChannelEx":
+        assert (arg(0), arg(1), arg(2), arg(6)) == (0x51, 0x7DB, 0, 0x12) and u32(arg(4)) == 0; Blue.ours, Blue.credits = arg(3), arg(7) & 255; Blue.service = 9; w32(arg(4), 9); w32(arg(5), 0x1C)
+    elif n == "BTRF_DeregisterService": assert (arg(0), arg(1)) == (0x51, 9); Blue.service = Blue.record = None
+    elif n == "BTRF_AddServiceRecord": assert (arg(0), arg(1), arg(2), arg(7)) == (0x12, 0, 9, 0) and wstr(arg(5)) == wstr(arg(6)) == ""; Blue.record = (bytes(uc.mem_read(arg(3), 16)).hex(), wstr(arg(4))); w32(arg(8), 0x77)
+    elif n in ("BTRF_AcceptChannel", "BTRF_RejectChannel", "BTRF_CloseChannel"):
+        assert arg(0) == 0x1C; Blue.calls.append(n); r = 2
+        if n == "BTRF_AcceptChannel": Blue.open, Blue.given = True, Blue.credits; Blue.heard = b""; Blue.event(2)
+        elif Blue.open: Blue.open = False; Blue.event(4)
+    elif n == "BTRF_SendData": assert arg(0) == 0x1C and Blue.open and arg(2) <= 0x7DB; Blue.heard += bytes(uc.mem_read(arg(1), arg(2))); r = 2
+    elif n == "BTRF_CreditFlowEnabled": assert arg(0) == 0x1C; r = 1
+    elif n == "BTRF_AdvanceCredit": assert (arg(0), arg(1)) == (0x1C, 1); Blue.given += 1
     elif n == "GetAdaptersInfo":
-        a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
-        for at_, ip, gw in ((a, "169.254.1.2", "0.0.0.0"), (a + 0x280, "192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")):
+        nets = Air.adapters or [("169.254.1.2", "0.0.0.0"), ("192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")]
+        a = arg(0); assert u32(arg(1)) >= 0x280 * len(nets); uc.mem_write(a, b"\0" * (0x280 * len(nets)))
+        for i in range(len(nets) - 1): w32(a + 0x280 * i, a + 0x280 * (i + 1))
+        for at_, (ip, gw) in ((a + 0x280 * i, x) for i, x in enumerate(nets)):
             uc.mem_write(at_ + 0x10C, b"WLAN1"); uc.mem_write(at_ + 0x1B0, ip.encode()); uc.mem_write(at_ + 0x1D8, gw.encode()); w32(at_ + 0x1A0, 71)
     elif n == "connect":
         fam, port, *ip = struct.unpack(">HH4B", uc.mem_read(arg(1), 8)); Air.tried += 1; assert fam == 0x200 and port == 5277
@@ -522,13 +576,13 @@ def on_call(_uc, at, _size, _):
         need = Air.wants is None or Air.registered == Air.wants
         Air.ok = Air.ok and need and Air.rule and not Air.blocked
         r = 0xFFFFFFFF; Air.error = 10035 if need and Air.rule and not Air.blocked else 10013
-        if Air.ok: Air.phone, Air.open = new_phone(), True
+        if Air.ok: Air.phone, Air.open, Air.sock = new_phone(), True, arg(0)
     elif n == "getsockopt": w32(arg(3), 0 if Air.ok else 10061)
     elif n == "select":
         rd, wr, bad, tv = arg(1), arg(2), arg(3), arg(4)
 
         def end():
-            if wr and Air.ok: w32(bad, 0); return 1
+            if wr and (Air.ok or Air.open): w32(bad, 0); return 1
             if wr: w32(wr, 0); return 1
             if not Air.open or Air.phone.out: w32(bad, 0); return 1
             return 0
@@ -654,8 +708,12 @@ def on_call(_uc, at, _size, _):
     elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
     elif n == "FwpmFilterAdd0":
         a, c = arg(1), u32(arg(1) + 84)
-        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 5277), "the rule"
-        Air.rule = True; w32(arg(3), 9, 0)
+        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and u32(c + 28 + 20) == 2, "the rule"
+        layer, which, port = u32(a + 40), u32(c + 28), u32(c + 28 + 24)
+        assert (layer, which, port) in ((0xc38d57d1, 0xc35a604d, 5277), (0xe1cd9fe7, 0x0c1ba1af, 5288)), "out to a port of others, or in to one of ours"
+        if port == 5277: Air.rule = True
+        else: Air.let_in = True
+        w32(arg(3), 9, 0)
     elif n == "?GetInstance@QVICIFStreamCore@@SAPAV1@XZ": r = 0x7000F200
     elif n.startswith("?SetOnEventCallback@QVICIFStreamCore"): assert current is gui; Air.cb = arg(1); r = 1
     elif n.startswith("?SetOffEventCallback@QVICIFStreamCore"): r = 1
@@ -2169,6 +2227,76 @@ def story_119():
 def story_118():
     """the same, with a phone that refuses the version it takes"""
     live_map(8)
+
+
+def story_120():
+    """the phone starts it by itself: over the car's Bluetooth, and then over the car's own hotspot"""
+    SECRET = ("My Volvo", "a;b= C#1", "9C:8D", "9c:8d", "192.168.44", "192.168.55", "198.18.34", "198.18.32")
+    NAME, KEY, MODULE = "My Volvo 7", "a;b= C#1 x", bytes.fromhex("9c8d7c6b5a40")
+    Air.adapters = [("198.18.34.1", "198.18.32.1"), ("169.254.1.2", "0.0.0.0"), ("192.168.55.1", "0.0.0.0"), ("192.168.44.87", "192.168.44.1")]; Air.module = MODULE
+    Air.gateway = "198.18.32.1"
+    start(); place(4); advance(15000)
+    check("as long as it is not set up, the car's Bluetooth is not touched", not Blue.calls and not Air.door and "not set up" not in props["detail"])
+
+    def fill(i, t): [emit("command(int,int)", *c) for c in [(16, i)] + [(17, ord(x)) for x in t] + [(18, i)]]
+    fill(0, NAME); check("a name alone is not enough", not until(lambda: Blue.record, 3000) and props["airName"] == NAME, props["airName"])
+    fill(1, KEY); check("name and password: the service is there, with the number phones look for", until(lambda: Blue.record, 9000) and Blue.record == ("4de17a0052cb11e6bdf40800200c9a66", "Android Auto") and Blue.marked, Blue.record)
+    kept = open(os.path.join(DATA, "settings.txt")).read()
+    check("they are kept as typed", "hotspot_name = %s\n" % NAME in kept and "hotspot_password = %s\n" % KEY in kept, kept)
+    check("no mark is left", not os.path.exists(os.path.join(DATA, "bluetooth.try")))
+    advance(1000); check("the page says what has to be on", "Bluetooth internet sharing" in props["detail"], props["detail"])
+
+    last = lambda k: [dict(f) for x, f in Blue.messages() if x == k]
+    text = lambda f, i: f[i].decode() if isinstance(f[i], bytes) else f[i]
+
+    def asks(): Blue.event(1); return until(lambda: Blue.open and last(1), 5000)
+
+    def joins(status=0):
+        n = len(last(3)); Blue.says(7, (1, "192.168.44.87"), (2, 5288), (3, 0)); Blue.says(2)
+        ok = until(lambda: len(last(3)) > n, 3000); Blue.says(6, (1, status)); advance(300); return ok
+    check("a phone opens it: it is told where we are, by the address the module takes for the internet", asks() and (text(last(1)[0], 1), last(1)[0][2]) == ("192.168.44.87", 5288), Blue.messages())
+    check("and a phone can connect there", Air.door and Air.let_in)
+    ok = joins(-3 & (1 << 64) - 1); n3 = last(3)[0]
+    check("it asks for the network and gets it, with the module's own address as a guess", ok and (text(n3, 1), text(n3, 2), text(n3, 3), n3[4], n3[5]) == (NAME, KEY, "9C:8D:7C:6B:5A:40", 8, 1), n3)
+    check("it does not get onto it: said", until(lambda: "did not get onto the car's Wi-Fi" in props["detail"], 2000), props["detail"])
+    check("and it is asked again, with the next guess", until(lambda: len(last(1)) == 2, 7000) and joins() and text(last(3)[1], 3) == "9C:8D:7C:6B:5A:41", last(3))
+    Air.knock = "192.168.44.87"; ok = until(lambda: Air.open, 5000); p = Air.phone
+    check("it connects, and it goes up to the pictures", ok and session(p), (props["head"], the_log()[-1200:]))
+    kept = open(os.path.join(DATA, "settings.txt")).read(); check("the guess that was right and the way are kept", "hotspot_address = 9C:8D:7C:6B:5A:41" in kept and "hotspot_route = 1" in kept, kept)
+    y, uv = expected(0, 1280, 720, 1280, 736, 326, 628); advance(200); check("the picture is right", drawn[11] == (628, 720, 0x1909, y) and drawn[12] == (314, 360, 0x190A, uv))
+    for i in range(12): Blue.says(8, (1, 1700000000000 + i)); advance(1000)
+    check("its pings are answered, and every frame gives a credit back", [f[1] for f in last(9)] == [1700000000000 + i for i in range(12)] and Blue.given == Blue.credits, (last(9), Blue.given))
+    Blue.calls.clear(); Blue.open = False; Blue.event(4); advance(40000); check("the phone lets go of the Bluetooth: the session goes on, the service stays", Air.open and props["stage"] == 6 and not Blue.calls, Blue.calls)
+    Blue.event(1); advance(500); check("another phone is turned away meanwhile", Blue.calls == ["BTRF_RejectChannel"], Blue.calls)
+    Air.open = False; advance(1500); check("out of reach: said", props["stage"] == 7 or "starts by itself" in props["detail"], (props["stage"], props["detail"]))
+    check("it comes again by itself", asks() and joins(), Blue.messages()); check("the address that was right is used at once", text(last(3)[0], 3) == "9C:8D:7C:6B:5A:41"); Air.knock = "192.168.44.87"
+    ok = until(lambda: Air.open and Air.phone is not p, 5000); p = Air.phone; check("and is there", ok and session(p))
+    Air.open = False; ok = until(lambda: len(last(1)) == 2, 9000); check("a break while it holds the Bluetooth: it is asked again", ok and joins()); Air.knock = "192.168.44.87"
+    ok = until(lambda: Air.open and Air.phone is not p, 5000); p = Air.phone; check("and is there again", ok and session(p))
+    p.message(0, 15, pb((1, 1))); advance(600); Air.open = False; n = len(last(1)); advance(20000); check("ended on the phone: it is left in peace", len(last(1)) == n and props["stage"] == 7, (len(last(1)), n))
+    emit("command(int,int)", 1, 0); check("until the button", until(lambda: len(last(1)) == n + 1, 9000) and joins()); Air.half = True
+    ok = until(lambda: len(last(1)) == n + 2, 40000)
+    check("on the network, but it does not reach us: said, and the next address", ok and text(last(1)[-1], 1) == "198.18.34.1" and until(lambda: "cannot reach this app" in props["detail"], 1000), (last(1), props["detail"])); joins()
+    Air.knock = "198.18.34.1"; ok = until(lambda: Air.open and Air.phone is not p, 5000); p = Air.phone; check("which does it", ok and session(p) and "hotspot_route = 2" in open(os.path.join(DATA, "settings.txt")).read())
+    unasked = Air.away; Blue.open = False; Blue.event(4); Air.open = False; advance(1500); Air.knock = "198.18.34.1"; advance(3000); check("somebody who was not told to connect is turned away", Air.away == unasked + 1 and not Air.open, Air.away)
+    Blue.calls.clear(); advance(40000); check("after a quiet half minute the service is made anew, once", Blue.calls == ["BT_Cleanup", "BT_Startup"] and Blue.record, Blue.calls)
+    check("a phone that is silent: said, six tries, then it is let go", asks() and until(lambda: "does not go on" in props["detail"], 20000) and until(lambda: not Blue.open, 150000) and len(last(1)) == 6, (len(last(1)), props["detail"]))
+    q = new_phone(); plug(q); check("a cable goes first", until(lambda: Usb.connected) and session(q)); Blue.calls.clear(); Blue.event(1); advance(500); check("and the phone's Bluetooth is turned away then", Blue.calls == ["BTRF_RejectChannel"], Blue.calls)
+    unplug(); advance(4000); emit("command(int,int)", 19, 0); advance(1500); check("switched off: all of it is taken away", not Blue.started and not Blue.service and not Air.door and "start_by_phone = 0" in open(os.path.join(DATA, "settings.txt")).read())
+    Blue.error = 1; emit("command(int,int)", 19, 1); check("the car's Bluetooth is not up: said", until(lambda: "not ready for wireless (error 1)" in props["detail"], 9000), props["detail"]); n = Blue.calls.count("BT_Startup"); advance(60000)
+    check("tried again, less and less often", 2 <= Blue.calls.count("BT_Startup") - n <= 5, Blue.calls.count("BT_Startup") - n); Blue.error = 0; check("and it comes up", until(lambda: Blue.record, 70000))
+    t = the_log(); check("no name, password or address in the log", not [x for x in SECRET if x in t], [x for x in SECRET if x in t])
+    check("the log tells how far it got, and what was ready", all(x in t for x in ("ready for a phone: on 1, name 10 letters, password 10", "192.168.* (kind 0), 198.18.* (kind 1)", "it has been given the hotspot -> it is on the hotspot", "still waiting", "the phone says -3", "begun and not finished 1", "somebody has connected, from 192.168.*")), t[:0])
+
+
+def story_121():
+    """the last run ended while the Bluetooth service was being set up: it is left alone until the user says so"""
+    open(os.path.join(DATA, "settings.txt"), "w").write("hotspot_name = Car\nhotspot_password = 12345678\nhotspot_address = 9c-8d-7c-6b-5a-42\n"); open(os.path.join(DATA, "bluetooth.try"), "w").close()
+    start(); place(4); advance(20000); check("left alone, and said", not Blue.calls and "Wireless is left alone" in props["detail"], props["detail"])
+    emit("command(int,int)", 1, 0); advance(9000); check("another try with the cable does not touch it", not Blue.calls)
+    emit("command(int,int)", 19, 0); emit("command(int,int)", 19, 1); check("off and on: it is there", until(lambda: Blue.record, 9000) and not os.path.exists(os.path.join(DATA, "bluetooth.try")))
+    check("an address with other signs is understood", props["airMac"] == "9C:8D:7C:6B:5A:42", props["airMac"])
+    missing.add("BTRF_AddServiceRecord")
 
 
 def story_110():

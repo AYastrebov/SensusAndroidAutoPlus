@@ -1,15 +1,41 @@
 /* settings.c - data\settings.txt: lines "name = value". The same file on a USB stick, in the folder AAProdigy, is taken over. */
 #include "unit.h"
+#include "wpp.h"
 
-settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0 };
+settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 1, 0, "", "", "", 0, 1, 1, 0, 0, 0, 0 };
 static const struct { const char *name; int *at, from, to; } all[] = {
   { "resolution", &g_set.resolution, 480, 1080 }, { "fps", &g_set.fps, 30, 60 }, { "size", &g_set.size, 60, 180 }, { "microphone", &g_set.mic, 0, 1 },
   { "night", &g_set.night, 0, 2 }, { "hide_clock", &g_set.hide_clock, 0, 1 }, { "pictures_ahead", &g_set.unacked, 1, 10 }, { "right_hand_drive", &g_set.right_hand_drive, 0, 1 },
   { "take_over", &g_set.take_over, 0, 2 }, { "guidance_over_radio", &g_set.radio_guidance, 0, 1 }, { "keep_pictures", &g_set.sample, 0, 1 }, { "protocol", &g_set.protocol, 1, 7 },
   { "wireless", &g_set.wireless, 0, 1 }, { "driver_display", &g_set.display, 0, 2 }, { "driver_display_map", &g_set.map, 0, 3 }, { "map_dpi", &g_set.map_dpi, 120, 480 }, { "full_width", &g_set.full_w, 300, 768 }, { "full_height", &g_set.full_h, 300, 1024 },
   { "portrait", &g_set.portrait, 0, 1 }, { "full_screen", &g_set.full, 0, 1 }, { "small_layout", &g_set.small_layout, 0, 1 }, { "dpi", &g_set.dpi, 0, 400 },
+  { "start_by_phone", &g_set.start_by_phone, 0, 1 }, { "hotspot_route", &g_set.hotspot_kind, 0, 4 },
   { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 } };
 #define COUNT (int)(sizeof all / sizeof *all)
+
+/* a name, a password or an address of the car's hotspot: all of the line, with what is inside it, and never in the log */
+static int hotspot(const char *name, const char *v, u32 n)
+{
+  struct { const char *name; char *to; u32 most; } f[3] = { { "hotspot_name", g_set.hotspot_name, 32 }, { "hotspot_password", g_set.hotspot_key, 63 }, { "hotspot_address", 0, 40 } };
+  char t[64];
+  for (int k = 0; k < 3; k++) {
+    if (!str_eq(name, f[k].name)) continue;
+    while (n && (*v == ' ' || *v == '\t')) { v++; n--; }
+    while (n && (v[n - 1] == ' ' || v[n - 1] == '\t' || v[n - 1] == '\r')) n--;
+    if (n > f[k].most) { LOGE("[settings] %s is too long", name); return 1; }
+    memcpy(t, v, n); t[n] = 0;
+    if (f[k].to) memcpy(f[k].to, t, n + 1);
+    else if (!n) g_set.hotspot_mac[0] = 0;
+    else if (!wpp_mac(g_set.hotspot_mac, t)) LOGE("[settings] %s is not an address like 12:34:56:78:9A:BC", name);
+    return 1;
+  }
+  return 0;
+}
+void settings_hotspot(int field, const char *text)
+{
+  static const char *const name[3] = { "hotspot_name", "hotspot_password", "hotspot_address" };
+  if (field >= 0 && field < 3) hotspot(name[field], text, (u32)strlen(text));
+}
 
 int settings_text(const char *t, u32 n)
 {
@@ -19,6 +45,12 @@ int settings_text(const char *t, u32 n)
     char name[40], value[40];
     int a = 0, b = 0, k;
     while (i < n && t[i] != '=' && t[i] != '\n') { char c = t[i++]; if (c > ' ' && a < 39) name[a++] = c; }
+    name[a] = 0;
+    if (i < n && t[i] == '=') {
+      u32 end = i + 1;
+      while (end < n && t[end] != '\n') end++;
+      if (hotspot(name, t + i + 1, end - i - 1)) { known++; i = end + 1; continue; }
+    }
     if (i < n && t[i] == '=') { i++; while (i < n && t[i] != '\n' && t[i] != ';') { char c = t[i++]; if (c > ' ' && b < 39) value[b++] = c; } }
     while (i < n && t[i] != '\n') i++;
     i++;
@@ -48,8 +80,10 @@ int ihu30(void)
   return ihu_file_exists(L"\\Windows\\DDI_RGX.dll") ? 0 : old_unit();
 }
 
+static lock file_lk;                                   /* several threads save */
 void settings_load(void)
 {
+  lock_init(&file_lk);
   wchar_t w[320];
   DWORD n = 0;
   g_set.map = -1;                                      /* not chosen yet */
@@ -61,17 +95,22 @@ void settings_load(void)
 
 void settings_save(void)
 {
-  static char t[1200];
+  static char t[1800];
   wchar_t w[320];
   int o = 0;
   DWORD put;
+  lock_in(&file_lk);
   for (int k = 0; k < COUNT; k++) o += fmt(t + o, (int)sizeof t - o, "%s = %d\r\n", all[k].name, *all[k].at);
   if (g_set.bluetooth[0]) o += fmt(t + o, (int)sizeof t - o, "bluetooth_address = %s\r\n", g_set.bluetooth);
   if (g_set.phone_address[0]) o += fmt(t + o, (int)sizeof t - o, "phone_address = %s\r\n", g_set.phone_address);
+  if (g_set.hotspot_name[0]) o += fmt(t + o, (int)sizeof t - o, "hotspot_name = %s\r\n", g_set.hotspot_name);
+  if (g_set.hotspot_key[0]) o += fmt(t + o, (int)sizeof t - o, "hotspot_password = %s\r\n", g_set.hotspot_key);
+  if (g_set.hotspot_mac[0]) o += fmt(t + o, (int)sizeof t - o, "hotspot_address = %s\r\n", g_set.hotspot_mac);
   path_of(w);
   HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h == INVALID_HANDLE_VALUE) { LOGE("[settings] cannot be saved, error %u", GetLastError()); return; }
+  if (h == INVALID_HANDLE_VALUE) { LOGE("[settings] cannot be saved, error %u", GetLastError()); lock_out(&file_lk); return; }
   WriteFile(h, t, (DWORD)o, &put, 0);
   CloseHandle(h);
+  lock_out(&file_lk);
   LOG("[settings] picture %d at %d, size %d%%, dpi %d, microphone %d, night %d, wireless %d", g_set.resolution, g_set.fps, g_set.size, g_set.dpi, g_set.mic, g_set.night, g_set.wireless);
 }

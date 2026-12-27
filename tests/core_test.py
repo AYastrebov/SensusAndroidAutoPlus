@@ -36,7 +36,7 @@ def build():
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
+    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text wpp_feed wpp_start wpp_start_answer wpp_network wpp_say wpp_status wpp_mac"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
     subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp] + ([d] if os.name == "nt" else []))
@@ -359,6 +359,35 @@ def main():
     check("two screens, each with its own input", p.displays == {0: [0, 1, [2]], 1: [1, 11, [12]]}, p.displays)
     p.open_all(); talk(u, p); check("it does not wait for the big picture", p.last(11, 0x8008) == [(1, 1)] and p.last(11, 0x8003) == [(1, 2), (2, 2), (3, 0)], (p.last(11, 0x8008), p.last(11, 0x8003)))
     p = told(protocol=6, **live); check("a phone that is asked for 1.6 is asked for 1.6", p.asked == 6, p.asked)
+    # ---- the letters of the driver display ----
+    import re
+    t = open(os.path.join(HERE, "src", "letters.h")).read()
+    for name in ("small", "large"):
+        rows = [tuple(map(int, x)) for x in re.findall(r"\{ (\d+), (\d+), (\d+) \}", t[t.index("letter %s[" % name):t.index(name + "_shade[")])]
+        shade = [int(x) for x in re.search(name + r"_shade\[\d+\] = \{\n(.*?)\};", t, re.S).group(1).replace("\n", "").strip(",").split(",")]
+        ends = [r[2] for r in rows[1:]] + [len(shade)]; look = {chr(r[0]): tuple(shade[r[2]:e]) for r, e in zip(rows, ends)}
+        want = "\u0104\u0106\u0118\u0141\u0143\u00d3\u015a\u0179\u017b\u0105\u0107\u0119\u0142\u0144\u00f3\u015b\u017a\u017c\u010d\u0159\u0151\u011f\u015f\u0416\u0457\u03a9"
+        check("letters with accents, Greek and Cyrillic ones, each with a picture of its own: " + name, len({look.get(c) for c in want}) == len(want) and None not in {look.get(c) for c in want} and rows == sorted(rows), len(rows))
+
+    # ---- the start over Bluetooth ----
+    GOT = C.CFUNCTYPE(None, C.c_int, C.POINTER(C.c_ubyte), C.c_int); heard = []; hear = GOT(lambda k, b, n: heard.append((k, bytes(b[:n]))))
+    out = C.create_string_buffer(1100); said = lambda n: out.raw[:n]
+    s1 = said(L.wpp_start(out, 1100, b"198.18.34.1", 5288)); s2 = said(L.wpp_network(out, 1100, b"My Volvo", b"p a;ss=1", b"9C:8D:7C:6B:5A:40")); s3 = said(L.wpp_start_answer(out, 1100, b"10.0.0.1", 5288))
+    check("where we are, as a phone reads it", s1 == bytes([0, 16, 0, 1, 10, 11]) + b"198.18.34.1" + bytes([16, 0xA8, 0x29]), s1)
+    check("the network", s2[2:4] == bytes([0, 3]) and unpb(s2[4:]) == [(1, b"My Volvo"), (2, b"p a;ss=1"), (3, b"9C:8D:7C:6B:5A:40"), (4, 8), (5, 1)], s2)
+    check("the answer to a phone that begins", unpb(s3[4:]) == [(1, b"10.0.0.1"), (2, 5288), (3, 0)], s3)
+    box = (C.c_ubyte * 2048)(); stream = s1 + s2 + bytes([0x20, 0, 0, 9]) + bytes(0x2000) + s3 + bytes(4)
+    for step in (1, 3, 50, len(stream)):
+        heard.clear(); [L.wpp_feed(box, stream[i:i + step], len(stream[i:i + step]), hear) for i in range(0, len(stream), step)]
+        check("messages in pieces of %d, one that is too long is passed over" % step, heard == [(1, s1[4:]), (3, s2[4:]), (7, s3[4:]), (0, b"")], heard)
+    st = lambda k, *f: L.wpp_status(k, pb(*f), len(pb(*f)))
+    check("what the phone says about it", (st(6, (1, 0)), st(6), st(6, (1, (1 << 64) - 11)), st(7, (1, b"x"), (3, (1 << 64) - 7)), st(6, (1, (1 << 32) - 3))) == (0, 0, -11, -7, -3))
+    mac = lambda t: out.value.decode() if L.wpp_mac(out, t) else None
+    check("addresses as people type them", [mac(x) for x in (b"9c:8d:7c:6b:5a:4f", b"9C-8D-7C-6B-5A-4F", b"9c8d7c6b5a4f", b"9c8d.7c6b.5a4f")] == ["9C:8D:7C:6B:5A:4F"] * 4)
+    check("and what is none", [mac(x) for x in (b"", b"9c:8d:7c:6b:5a", b"9c:8d:7c:6b:5a:4f:1", b"00:00:00:00:00:00", b"ff:ff:ff:ff:ff:ff", b"hello world!")] == [None] * 6)
+    check("what does not fit is not written", L.wpp_start(out, 10, b"198.18.34.1", 5288) == -1 and L.wpp_say(out, 1100, 9, bytes(1025), 1025) == -1)
+    for i in range(3000): d = rnd.randbytes(rnd.randint(1, 300)); L.wpp_feed(box, d, len(d), hear)
+
     check("and without it, all is as before", told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told == before)
 
     # ---- nonsense must not bring it down ----

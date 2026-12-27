@@ -5,11 +5,14 @@
  * gateway; a connectivity module between the two hides the phone, and then the unit finds it two hops out. For any other network the
  * phone's address can be given in settings.txt (phone_address).
  *
- * The start that a phone does by itself needs a service of its own in the car's Bluetooth. This unit registers its Bluetooth services
- * in one go for the whole car, so that is left alone. */
+ * The other way round, as in new cars: the phone is told over Bluetooth where this unit listens (bt.c), joins the car's own hotspot and
+ * connects to us, on port 5288. That hotspot is made by the car's connectivity module, not by this unit. With the car's internet coming
+ * from the phone over Bluetooth the module sends all that its Wi-Fi guests want from the internet through this unit, which is how
+ * a phone's connection gets here. That is read from the unit's files and one owner's report. */
 #include "unit.h"
 
 #define PORT 5277
+#define OUR_PORT 5288                                  /* what others listen on; the phone is told */
 #define FIONBIO 0x8004667Eu
 #define NONE 0xFFFFFFFFu
 typedef struct { u32 count, s[64]; } set;
@@ -21,15 +24,20 @@ static struct {
   u32 (*socket)(int, int, int);
   int (*connect)(u32, const void *, int), (*send)(u32, const void *, int, int), (*recv)(u32, void *, int, int), (*close)(u32);
   int (*select)(int, set *, set *, set *, const long *), (*ioctl)(u32, long, u32 *), (*option)(u32, int, int, const void *, int), (*get_option)(u32, int, int, void *, int *);
-  DWORD (*adapters)(void *, DWORD *);
+  DWORD (*adapters)(void *, DWORD *), (*neighbours)(void *, DWORD *, BOOL), (*links)(void *, DWORD *, BOOL);
+  int (*bind)(u32, const void *, int), (*listen)(u32, int), (*name)(u32, void *, int *);
+  u32 (*accept)(u32, void *, int *);
   HANDLE (*icmp_open)(void);
   DWORD (*icmp_echo)(HANDLE, u32, void *, WORD, void *, void *, DWORD, DWORD);
   int (*icmp_close)(HANDLE);
 } n;
 static volatile u32 sock = NONE;
 static u32 disc_ip;                                    /* the phone found two hops out */
+static volatile u32 door = NONE;                       /* where a phone can connect to us */
+static lock lk;                                        /* two threads: the reader (usb.c) and Bluetooth's */
+void net_start(void) { lock_init(&lk); }
 
-static void load(void)
+static void load_once(void)
 {
   static u8 data[1024];
   if (n.tried) return;
@@ -38,13 +46,15 @@ static void load(void)
   n.startup = dll_function(w, "WSAStartup"); n.error = dll_function(w, "WSAGetLastError"); n.socket = dll_function(w, "socket"); n.connect = dll_function(w, "connect");
   n.send = dll_function(w, "send"); n.recv = dll_function(w, "recv"); n.close = dll_function(w, "closesocket"); n.select = dll_function(w, "select");
   n.ioctl = dll_function(w, "ioctlsocket"); n.option = dll_function(w, "setsockopt"); n.get_option = dll_function(w, "getsockopt");
-  n.adapters = dll_function(i, "GetAdaptersInfo");
+  n.adapters = dll_function(i, "GetAdaptersInfo"); n.neighbours = dll_function(i, "GetIpNetTable"); n.links = dll_function(i, "GetTcpTable");
+  n.bind = dll_function(w, "bind"); n.listen = dll_function(w, "listen"); n.accept = dll_function(w, "accept"); n.name = dll_function(w, "getsockname");
   n.icmp_open = dll_function(i, "IcmpCreateFile"); n.icmp_echo = dll_function(i, "IcmpSendEcho"); n.icmp_close = dll_function(i, "IcmpCloseHandle");
   if (!n.startup || !n.error || !n.socket || !n.connect || !n.send || !n.recv || !n.close || !n.select || !n.ioctl || !n.option || !n.get_option) return;
   int e = n.startup(0x0202, data);
   LOG("[net] the network is ready: %d (0 is good)", e);
   n.ok = !e;
 }
+static void load(void) { lock_in(&lk); load_once(); lock_out(&lk); }
 
 static int parse(const char *t, u32 *ip)               /* "1.2.3.4", in the order of the network */
 {
@@ -99,6 +109,13 @@ static int ready_to(u32 s, int write, u32 ms)          /* 1 ready, 0 not yet, -1
   return r < 0 || (r && !a.count) ? -1 : r > 0;
 }
 
+static void tune(u32 s)
+{
+  int one = 1, room = 256 * 1024;
+  n.option(s, 6, 1, &one, 4);                          /* TCP_NODELAY: a touch must not wait for more */
+  n.option(s, 0xFFFF, 0x1002, &room, 4);               /* SO_RCVBUF */
+}
+
 static u32 try_to(u32 ip, u32 ms, int *why)
 {
   address a = { 2, (WORD)(PORT >> 8 | (PORT & 255) << 8), ip, { 0, 0 } };
@@ -116,9 +133,7 @@ static u32 try_to(u32 ip, u32 ms, int *why)
     }
   }
   if (*why) { n.close(s); return NONE; }
-  int one = 1, room = 256 * 1024;
-  n.option(s, 6, 1, &one, 4);                          /* TCP_NODELAY: a touch must not wait for more */
-  n.option(s, 0xFFFF, 0x1002, &room, 4);               /* SO_RCVBUF */
+  tune(s);
   return s;                                            /* it stays non-blocking */
 }
 
@@ -131,7 +146,7 @@ static u32 open_to(u32 ip, u32 ms, int *why)
   static u32 way_ip;
   const u8 *p = (const u8 *)&ip;
   char host[40];
-  firewall_permit(PORT);
+  lock_in(&lk); firewall_permit(PORT, 0); lock_out(&lk);
   if (way_ip != ip) way = 0;
   u32 s = try_to(ip, ms, why);
   for (int i = 1; s == NONE && *why == 10013 && i <= 2; i++) {
@@ -231,6 +246,120 @@ int net_find(char *text, int cap)
     }
   }
   return 0;
+}
+
+/* ---- the phone connects to us ---- */
+
+/* what kind of address of ours it is. The order is the order they are tried in: over Bluetooth, from the phone (what the module takes for
+ * the internet and hands to this unit), the module's own bus, any other */
+static int kind_of(u32 ip) { return is_internal(ip) ? 1 : is_private(ip) ? 0 : 2; }
+
+/* Our own addresses, the likeliest first, each with its kind; how many. A phone in the car's hotspot may reach only one of them. */
+int net_ours(net_place *to, int most)
+{
+  static u8 b[16384];
+  int count = 0;
+  load();
+  lock_in(&lk);
+  DWORD size = sizeof b;
+  if (n.ok && n.adapters && !n.adapters(b, &size))
+    for (int kind = 0; kind < 4; kind++) {             /* an address without a gateway comes last: the unit itself gives such ones to its guests */
+      int left = 24;
+      for (const u8 *a = b; a && left--; a = *(u8 *const *)(const void *)a) {
+        u32 o = 0, g = 0;
+        const char *own = (const char *)a + 0x1B0;
+        if (!parse(own, &o) || (o & 255) == 127 || (o & 0xFFFF) == 0xFEA9) continue;       /* nothing, ourselves, or 169.254: no network */
+        parse((const char *)a + 0x1D8, &g);
+        int k = kind_of(o) == 1 ? 1 : !g ? 3 : kind_of(o);
+        if (k != kind || count >= most) continue;
+        to[count].kind = k; to[count].ip = o; fmt(to[count].text, sizeof to[count].text, "%s", own); count++;
+      }
+    }
+  lock_out(&lk);
+  return count;
+}
+
+/* the connectivity module's own hardware address, from the unit's list of neighbours: its Wi-Fi's is often the same or one beside it */
+int net_module(u8 *mac)
+{
+  static u32 t[1 + 6 * 128];
+  DWORD size = sizeof t;
+  int found = 0;
+  load();
+  lock_in(&lk);
+  if (n.ok && n.neighbours && !n.neighbours(t, &size, 0))
+    for (u32 i = 0; i < t[0] && i < 128 && !found; i++) {
+      const u32 *r = t + 1 + 6 * i;                    /* MIB_IPNETROW: interface, length, 8 bytes, address, kind (2: no longer valid) */
+      if (r[1] == 6 && r[5] != 2 && r[4] == 0x012012C6) { memcpy(mac, r + 2, 6); found = 1; }      /* 198.18.32.1 */
+    }
+  lock_out(&lk);
+  return found;
+}
+
+int net_port(void) { return OUR_PORT; }
+int net_waits(void) { return door != NONE; }
+/* Connections to our port that the unit knows of, for the log. Begun and not finished: the phone gets through to us, but our answer does not get back to it. */
+void net_knocks(void)
+{
+  static u32 t[1 + 5 * 128];
+  DWORD size = sizeof t;
+  int e, waits = 0, begun = 0, up = 0, other = 0;
+  load();
+  if (!n.ok || !n.links) { LOG("[net] the unit's list of connections is not to be had"); return; }
+  lock_in(&lk);
+  e = (int)n.links(t, &size, 0);
+  if (!e) for (u32 i = 0; i < t[0] && i < 128; i++) {  /* MIB_TCPROW: state, our address, our port, theirs, theirs; a port with its high byte first */
+    const u32 *r = t + 1 + 5 * i;
+    if (((r[2] >> 8 & 255) | (r[2] & 255) << 8) != OUR_PORT) continue;
+    if (r[0] == 2) waits++; else if (r[0] == 4) begun++; else if (r[0] == 5) up++; else other++;
+  }
+  lock_out(&lk);
+  LOG("[net] connections to our port %d: error %d, waiting %d, begun and not finished %d, up %d, others %d", OUR_PORT, e, waits, begun, up, other);
+}
+int net_listen(void)                                   /* 1: a phone can connect */
+{
+  int e = 0, on = 1;
+  u32 one = 1;
+  if (door != NONE) return 1;
+  load();
+  if (!n.ok || !n.bind || !n.listen || !n.accept || !n.name) return 0;
+  lock_in(&lk); firewall_permit(OUR_PORT, 1); lock_out(&lk);
+  address a = { 2, (WORD)(OUR_PORT >> 8 | (OUR_PORT & 255) << 8), 0, { 0, 0 } };
+  u32 s = n.socket(2, 1, 6);
+  if (s != NONE) {
+    n.ioctl(s, (long)FIONBIO, &one);
+    n.option(s, 0xFFFF, 4, &on, 4);                    /* SO_REUSEADDR: the port of a run before this one */
+    if (n.bind(s, &a, 16) || n.listen(s, 2)) { e = n.error(); n.close(s); s = NONE; }
+  } else e = n.error();
+  LOG("[net] waiting for the phone on port %d: error %d (0 is good)", OUR_PORT, e);
+  door = s;
+  return s != NONE;
+}
+void net_shut(void) { u32 s = door; door = NONE; if (s != NONE) { n.close(s); LOG("[net] nobody can connect any more"); } }
+
+/* 1: a phone has connected, and `kind` is the kind of our address that it reached. `wanted` 0: whoever it is, is turned away. */
+int net_accept(int wanted, int *kind)
+{
+  address a = { 0, 0, 0, { 0, 0 } };
+  int len = sizeof a;
+  u32 d = door, one = 1;
+  if (d == NONE) return 0;
+  u32 s = n.accept(d, &a, &len);
+  if (s == NONE) {
+    static int told;
+    int e = n.error();
+    if (e != 10035 && e != told) { told = e; LOG("[net] nobody can be let in, error %d", e); }
+    return 0;
+  }
+  LOG("[net] somebody has connected, from %u.%u.*", a.ip & 255, a.ip >> 8 & 255);
+  if (!wanted || sock != NONE) { n.close(s); LOG("[net] somebody connected without having been asked: turned away"); return 0; }
+  len = sizeof a;
+  *kind = n.name(s, &a, &len) ? -1 : kind_of(a.ip);
+  n.ioctl(s, (long)FIONBIO, &one);
+  tune(s);
+  sock = s;
+  LOG("[net] the phone has connected to us, by the address of kind %d", *kind);
+  return 1;
 }
 
 int net_open(void) { return sock != NONE; }

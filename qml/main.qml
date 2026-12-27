@@ -71,21 +71,31 @@ Item {
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
+    property int airOn: 1                          // the phone may start it by itself, over Bluetooth
+    property string airName: ""                    // the car's hotspot
+    property string airKey: ""
+    property string airMac: ""
+    property int typing: -1                        // which of these three is being typed
+    property string typed: ""
+    function type(k) { typed = k === "" ? typed.slice(0, -1) : typed.length < [32, 63, 17][typing] ? typed + k : typed; }
+    function typeIn(n) { typed = [airName, airKey, airMac][n]; typing = n; }
+    function typeDone() { command(16, typing); for (var i = 0; i < typed.length; i++) command(17, typed.charCodeAt(i)); command(18, typing); typing = -1; }
+
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 17 18 a line for the hotspot: begins, a letter, is done, 19 the phone may start it by itself
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
     property bool small: layoutState === 3
     property bool showing: (full || (small && planeRows === 0)) && projecting === 1 && videoBad === 0 && pages === 0
-    property int leaf: 0                           // 0 home, 1 settings, 2 log
+    property int leaf: 0                           // 0 home, 1 settings, 2 log, 3 wireless
     function openSettings() { leaf = 1; command(13, 1); fullScreenAsked(); }
     function openPhone() { if (pages) command(13, 0); else command(2, 0); }
     function openFull() { if (stage === 6 && projecting === 0 && pages === 0) command(2, 0); fullScreenAsked(); }      // left in the phone's menu: back to it at once
     onStageChanged: { if (stage < 7) got = stage; }
     onConnectedChanged: { if (!connected) { got = 0; if (asking === 2) asking = 0; } }
-    onLeafChanged: asking = 0
-    onFullChanged: asking = 0
+    onLeafChanged: { asking = 0; typing = -1; }
+    onFullChanged: { asking = 0; typing = -1; }
     onShowingChanged: { if (showing) leaf = 0; }
 
     // ---- the colours, by the role they play: Material Design 3, dark, as SPAppstore ----
@@ -269,7 +279,7 @@ Item {
                 width: parent.width; clip: true
                 Text { x: 28; y: 20; width: parent.width - 56; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
                        text: "By cable: plug the phone in and unlock it." + " It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."
-                           + (plane.wireless ? "\n\nBy Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server." : "") }
+                           + (plane.wireless ? "\n\nWireless: see Settings, Wireless. It has to be set up once." : "") }
             }
         }
 
@@ -301,9 +311,60 @@ Item {
             Row {
                 width: parent.width; spacing: rows.spacing
                 Flip { objectName: "wifi"; visible: !plane.wireless; width: (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Wi-Fi"; hint: "Cable only"; now: plane.wireless; onPicked: plane.command(8, value) }      // as the microphone below
-                Flip { objectName: "fullScreen"; width: plane.wireless ? parent.width : (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Full screen"; hint: "At start"; now: plane.fullScreen; onPicked: plane.command(14, value) }
+                Card {
+                    visible: plane.wireless === 1; width: (parent.width - parent.spacing) / 2; height: rows.cardHeight
+                    Column {
+                        x: 24; width: parent.width - 48; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                        Text { width: parent.width; elide: Text.ElideRight; text: "Wireless"; color: plane.ink; font.pixelSize: 27 }
+                        Text { objectName: "airHint"; width: parent.width; elide: Text.ElideRight; text: plane.airName === "" || plane.airKey.length < 8 ? "Set up" : plane.airOn ? "On" : "Off"; color: plane.soft; font.pixelSize: 21 }
+                    }
+                    MouseArea { objectName: "air"; anchors.fill: parent; onClicked: plane.leaf = 3 }
+                }
+                Flip { objectName: "fullScreen"; width: (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Full screen"; hint: "At start"; now: plane.fullScreen; onPicked: plane.command(14, value) }
             }
             Flip { objectName: "microphone"; visible: !plane.mic; width: parent.width; height: rows.cardHeight; name: "Microphone"; now: plane.mic; onPicked: plane.command(7, value) }      // only for who had it off: else there is no way back
+        }
+
+        // -- wireless: the car's hotspot --
+        Item {
+            objectName: "wireless"; visible: plane.leaf === 3
+            anchors.fill: parent
+            Text { height: 60; verticalAlignment: Text.AlignVCenter; text: "Wireless"; color: plane.ink; font.pixelSize: 38 }
+            Press { anchors.right: parent.right; width: 200; height: 60; label: "Back"; onHit: plane.leaf = 1 }
+            Card {
+                id: hotspot
+                y: 76; width: parent.width; height: 3 * 76 + 16
+                Column {
+                    y: 8; width: parent.width
+                    Repeater {
+                        model: ["Hotspot name", "Password", "Address (BSSID)"]
+                        Item {
+                            width: hotspot.width; height: 76
+                            property bool here: plane.typing === index
+                            property string kept: [plane.airName, plane.airKey, plane.airMac][index]
+                            Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; text: modelData; color: plane.ink; font.pixelSize: 27 }
+                            Rectangle {
+                                anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+                                width: 420; height: 60; radius: 16; color: plane.back; border.width: 2; border.color: parent.here ? plane.primary : plane.line
+                                Text { x: 18; width: parent.width - 36; height: parent.height; verticalAlignment: Text.AlignVCenter; textFormat: Text.PlainText; font.pixelSize: 25
+                                       elide: parent.parent.here ? Text.ElideLeft : Text.ElideRight
+                                       text: parent.parent.here ? plane.typed + "|" : parent.parent.kept !== "" ? parent.parent.kept : index === 2 ? "Automatic" : "Tap to type"
+                                       color: parent.parent.here || parent.parent.kept !== "" ? plane.ink : plane.soft }
+                            }
+                            MouseArea { anchors.fill: parent; onClicked: plane.typeIn(index) }
+                        }
+                    }
+                }
+            }
+            Flip { objectName: "airOn"; visible: plane.typing < 0; anchors { top: hotspot.bottom; topMargin: 16 } width: parent.width; height: 96; name: "Phone starts by itself"; now: plane.airOn; onPicked: plane.command(19, value) }
+            Card {
+                visible: plane.typing < 0
+                anchors { top: hotspot.bottom; topMargin: 128; bottom: parent.bottom }
+                width: parent.width
+                Text { objectName: "airSteps"; x: 24; y: 14; width: parent.width - 48; height: parent.height - 24; wrapMode: Text.WordWrap; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 22; lineHeight: 1.1; textFormat: Text.PlainText
+                       text: "Car: internet over Bluetooth, Wi-Fi hotspot on.\nPhone: paired, Bluetooth internet sharing on.\n\nAndroid Auto then starts by itself. If the phone does not join the hotspot, type its BSSID above. A Wi-Fi analyser app on the phone shows it." }
+            }
+            Keyboard { visible: plane.typing >= 0; anchors.bottom: parent.bottom; width: parent.width; onPress: plane.type(key); onDone: plane.typeDone() }
         }
 
         // -- the last lines of the log --
@@ -333,9 +394,9 @@ Item {
                 model: ["home", "settings", "log"]
                 Item {
                     width: plane.safeWidth / 3; height: 100
-                    Rectangle { x: (parent.width - width) / 2; y: 9; width: 116; height: 52; radius: 26; color: plane.leaf === index ? plane.chosen : page.touched === index ? plane.raised : "transparent" }
+                    Rectangle { x: (parent.width - width) / 2; y: 9; width: 116; height: 52; radius: 26; color: (plane.leaf === 3 ? 1 : plane.leaf) === index ? plane.chosen : page.touched === index ? plane.raised : "transparent" }
                     Image { x: (parent.width - width) / 2; y: 15; width: 40; height: 40; smooth: true; source: "icons/" + modelData + ".png" }
-                    Text { y: 65; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: ["Home", "Settings", "Log"][index]; font.pixelSize: 20; font.bold: plane.leaf === index; color: plane.leaf === index ? plane.ink : plane.soft }
+                    Text { y: 65; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: ["Home", "Settings", "Log"][index]; font.pixelSize: 20; font.bold: (plane.leaf === 3 ? 1 : plane.leaf) === index; color: (plane.leaf === 3 ? 1 : plane.leaf) === index ? plane.ink : plane.soft }
                     MouseArea { anchors.fill: parent; onPressed: page.touched = index; onReleased: page.touched = -1; onCanceled: page.touched = -1; onClicked: { plane.leaf = index; if (index === 0 && plane.stage !== 6 && plane.pages) plane.command(13, 0); } }
                 }
             }

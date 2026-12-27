@@ -27,7 +27,26 @@ Only one program at a time can use the 3.0's decoder. While Android Auto+ shows 
 **If you try it:** in Homebrew, add the repository `aaayd/SPAppstore-Repo@beta`; the main one offers the app for the 3.2 only. Parked, with the engine on. Send the [log](#logs) in an [issue](https://github.com/aaayd/SensusAndroidAutoPlus/issues), whether it works or not: the
 lines with `[graph]` and `[video]` tell what the unit's filters and its display said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
 
-## Wi-Fi: once, on the phone
+## Wireless
+New in 3.2.0-beta, and not seen in a car yet. The phone starts it by itself, as in new cars; nothing has to be started on it.
+
+1. Pair the phone with the car. On the phone, turn on Bluetooth internet sharing (*Bluetooth tethering*).
+2. In the car, choose Bluetooth as the internet connection and turn on the car's own Wi-Fi hotspot.
+3. In the app, *Settings*, *Wireless*: type the hotspot's name and password as the car shows them.
+
+What happens: the app adds the service that phones look for to the car's Bluetooth (`src/bt.c`). The phone opens it, is told the hotspot and where the app listens (`core/wpp.c`), joins the
+hotspot, and connects to port 5288 (`src/net.c`). The hotspot is made by the car's connectivity module, not by the unit with the screen. With the internet coming over Bluetooth
+the module sends its guests' traffic through that unit, and this is how the phone gets to the app. The unit's firewall lets nothing in by itself; the app asks it for this one port while it runs.
+
+A phone also wants the address of the hotspot's radio (BSSID), and the car tells it nowhere. Left empty, the module's own network address and three beside it are tried, which is a guess. If the phone
+does not get onto the hotspot, type the address yourself: a Wi-Fi analyser app on the phone shows it. Android phones take only a hotspot with WPA2.
+
+The app's first line on the home page says where it stands. A cable always goes first. If the phone was paired before and never asks, delete the pairing on both and pair again. A phone may prefer
+this service to a wireless USB adapter; the switch *Phone starts by itself* takes the service away. Name, password and addresses stay in `settings.txt` on the unit and are not written to the log.
+
+## Wi-Fi with the head unit server
+The older way, for a phone and a car on one Wi-Fi network. It is tried by itself while no phone is there.
+
 Open Android Auto's settings, tap *Version* ten times and accept the developer mode. After that the menu at the top right has *Start head unit server*.
 
 If the phone takes the connection but does not answer, stop its head unit server in the same menu and start it again.
@@ -120,6 +139,7 @@ phone the app cannot find on its own — not the network's gateway, not a usual 
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
 `pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1: the phone draws the next turn into the live map itself),
+`hotspot_name`, `hotspot_password`, `hotspot_address` (all of the line counts), `start_by_phone` 0/1, `hotspot_route` (0: not known; kept once a phone has come),
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs
