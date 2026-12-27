@@ -3,10 +3,11 @@
 
   python build.py package    build/pkg: the app folder as it sits on the unit
   python build.py package 3.0   build/pkg-3.0: the same for an IHU 3.0 only, with what app-3.0.conf adds: the service that starts with the car
+  python build.py package wireless  build/pkg-wireless: with what app-wireless.conf adds, the same service on every unit: wireless without opening the app
   python build.py test       build/ihu/test.exe: the program for the test of the driver display's map
   python build.py car <XX>   the same, then build/car: a VBF for a USB stick. XX = version letters,
                              higher than those of any VBF installed with the car's own update before (Homebrew ignores them)
-  python build.py car <XX> 3.0  that of build/pkg-3.0, in build/car-3.0
+  python build.py car <XX> 3.0 (or wireless)  that of build/pkg-3.0, in build/car-3.0
 
 Needs Python 3.9 or later and `pip install ziglang`."""
 import glob
@@ -87,31 +88,36 @@ def program(test=False):
         compile_all(jobs)
         return tc.link("test.exe", [j[2] for j in jobs], ["coredll", "qt"])
     # the service: one file of its own, and the core's small helpers
-    mine = [(tc.cc + tc.cflags + inc + names + ["-Wall", "-Wextra"], os.path.join(HERE, "service", "service.c"), obj("service.c", "service"), False)]
+    own = [os.path.join(HERE, "service", n) for n in ("service.c", "air.c")]
+    both = [os.path.join(SRC, n) for n in ("air.c", "bt.c", "hotspot.c", "net.c", "firewall.c", "settings.c", "log.c")]      # the app's, compiled anew for the service
+    as_service = lambda f: obj(("s_" if f in both else "") + os.path.basename(f), "service")
+    mine = [(tc.cc + tc.cflags + inc + ["-I", SRC, "-DIN_SERVICE=1"] + names + ["-Wall", "-Wextra"], f, as_service(f), False) for f in own + both]
     os.makedirs(os.path.join(out, "service"), exist_ok=True)
     compile_all(jobs + mine)
-    service = tc.link(SERVICE, [mine[0][2], obj(os.path.join(CORE, "util.c"))], ["coredll"])
+    service = tc.link(SERVICE, [j[2] for j in mine] + [obj(os.path.join(CORE, n)) for n in ("util.c", "wpp.c")], ["coredll"])
     return tc.link(CONF["ViewProcess"], [j[2] for j in jobs], ["coredll", "qt"]), service
 
 
-def package(old=False):
-    """old: for an IHU 3.0"""
+def package(kind=""):
+    """kind: "3.0" for an IHU 3.0, "wireless" with the service on every unit, "" without it"""
     exe, service = program()
-    conf = dict(CONF, **manifest.read_conf(os.path.join(HERE, "app-3.0.conf"))) if old else CONF
-    pkg = os.path.join(OUT, "pkg-3.0" if old else "pkg")
+    conf = dict(CONF, **manifest.read_conf(os.path.join(HERE, "app-%s.conf" % kind))) if kind else CONF
+    pkg = os.path.join(OUT, "pkg-" + kind if kind else "pkg")
     shutil.rmtree(pkg, ignore_errors=True)
     shutil.copytree(os.path.join(HERE, "qml"), os.path.join(pkg, "qml"))
-    for f in glob.glob(os.path.join(HERE, "assets", "*.png")) + [exe] + [service] * old + [os.path.join(HERE, "LICENSE"), os.path.join(HERE, "THIRD-PARTY.md")]:
+    for f in glob.glob(os.path.join(HERE, "assets", "*.png")) + [exe] + [service] * bool(kind) + [os.path.join(HERE, "LICENSE"), os.path.join(HERE, "THIRD-PARTY.md")]:
         shutil.copy(f, pkg)
     for f in ("default-cert.pem", "default-key.pem"):    # the built-in head unit identity (aasdk's public pair), so the app works with nothing from the user
         shutil.copy(os.path.join(HERE, "assets", f), pkg)
+    mine = os.path.join(HERE, "car.local")               # the hotspot of one car, name and address in a line each. Never in git, and a package with it is for nobody else
+    if kind == "wireless" and os.path.isfile(mine): shutil.copy(mine, os.path.join(pkg, "car.txt")); print("with this car's own hotspot in it: NOT to be given to anybody")
     manifest.write_manifest(conf, os.path.join(pkg, "ManifestFile.ini"))
     print("package folder %s (%d kB)" % (pkg, sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(pkg) for f in fs) // 1024))
     return pkg
 
 
-def car(letters, old=False):
-    pkg, out = package(old), os.path.join(OUT, "car-3.0" if old else "car")
+def car(letters, kind=""):
+    pkg, out = package(kind), os.path.join(OUT, "car-" + kind if kind else "car")
     lzss = os.path.join(OUT, "lzss.exe" if os.name == "nt" else "lzss")
     subprocess.check_call(toolchain.zig("cc") + ["-O2", "-w", "-o", lzss, os.path.join(HERE, "tools", "lzss.c")])
     shutil.rmtree(out, ignore_errors=True)
@@ -121,9 +127,8 @@ def car(letters, old=False):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    old = a[-1:] == ["3.0"]
-    if old: a.pop()
-    if a == ["package"]: package(old)
-    elif a == ["test"] and not old: program(True)
-    elif len(a) == 2 and a[0] == "car": car(a[1], old)
+    kind = a.pop() if a[-1:] in (["3.0"], ["wireless"]) else ""
+    if a == ["package"]: package(kind)
+    elif a == ["test"] and not kind: program(True)
+    elif len(a) == 2 and a[0] == "car": car(a[1], kind)
     else: sys.exit(__doc__)

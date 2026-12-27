@@ -27,7 +27,44 @@ Only one program at a time can use the 3.0's decoder. While Android Auto+ shows 
 **If you try it:** in Homebrew, add the repository `aaayd/SPAppstore-Repo@beta`; the main one offers the app for the 3.2 only. Parked, with the engine on. Send the [log](#logs) in an [issue](https://github.com/aaayd/SensusAndroidAutoPlus/issues), whether it works or not: the
 lines with `[graph]` and `[video]` tell what the unit's filters and its display said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
 
-## Wi-Fi: once, on the phone
+## Wireless
+New in 3.2.0-beta, without any typing since 3.3.0-beta. In a car a phone has opened the service and asked for the hotspot; it has not yet got onto it. The phone starts it by itself, as in new cars; nothing has to be started on it.
+
+1. Pair the phone with the car.
+2. The first time, open the app, remove the car from the phone's Bluetooth list and pair it again: a phone looks at what a car can do only when it is paired.
+3. Wait. The app turns the car's own Wi-Fi hotspot on when the phone comes, and finds its address once, which can take ten minutes. After that nothing is left to do.
+
+While the hotspot is on, the car is in no other Wi-Fi network. Turn it off in the car's settings and the app leaves it off for ten minutes, or until you tap *Turn on hotspot*.
+
+### Without opening the app
+**Not tried in a car yet.** `python build.py car <XX> wireless` makes a package of its own (`app-wireless.conf`). The unit starts its service (`service/service.c`, `service/air.c`) with the car. The service has the Bluetooth part and the hotspot, so a phone finds
+it with the app closed: the hotspot goes on, the unit is asked to open the app, the phone gets the network once the app listens, and the app asks for the full screen. The app then only listens for the phone (`src/air.h`: what the two tell each other).
+Close the app during a session and it stays closed until the phone has been away for two minutes. A phone on the cable goes first. Without the service, or if it ends, the app does all of it itself, as in the normal package.
+
+It is not the normal package because the unit starts a service at every start, so one that crashes could take the unit down again and again. Against that, a start after one that ended within a minute and a half goes without wireless, and the one after it tries again.
+The service begins about a minute after a cold start. Its log is `air.log` beside `view.log`; what it finds out is in `wireless.txt` beside `settings.txt`, and an address in `settings.txt` goes first.
+
+If you know the address of your own car's hotspot, put the hotspot's name and the address in a line each into `car.local` before building. It is tried first, only for a hotspot of that name. The file is not in git; do not give a package made with it to anybody.
+
+### When it does not work
+If the phone gets onto the hotspot but not to the app, turn on Bluetooth internet sharing on the phone (*Bluetooth tethering*) and choose Bluetooth as the car's internet connection.
+
+There is nothing to type: the app asks the car for the hotspot's name and password (`src/hotspot.c`), with the same question as the car's own Wi-Fi page, which only reads. *Settings*, *Wireless* shows the
+name once it is there. If the car does not answer, open the Wi-Fi hotspot page in the car's settings once while the app runs, and the app reads it there. Only if that fails too is there a button *By hand*.
+
+What happens: the app adds the service that phones look for to the car's Bluetooth (`src/bt.c`). The phone opens it, is told the hotspot and where the app listens (`core/wpp.c`), joins the
+hotspot, and connects to port 5288 (`src/net.c`). The hotspot is made by the car's connectivity module, not by the unit with the screen. With the internet coming over Bluetooth
+the module sends its guests' traffic through that unit, and this is how the phone gets to the app. The unit's firewall lets nothing in by itself; the app asks it for this one port while it runs.
+
+A phone also wants the address of the hotspot's radio (BSSID), and the car tells it nowhere. The module's own network address and others like it, 14 in all, are tried one after the other, which is a guess;
+only tries with the hotspot on count, and the right one is kept. If the phone does not get onto the hotspot with any of them, tap *By hand* and type the address yourself: a Wi-Fi analyser app on the phone shows it. Android phones take only a hotspot with WPA2.
+
+The app's first line on the home page says where it stands. A cable always goes first. If the phone was paired before and never asks, delete the pairing on both and pair again. A phone may prefer
+this service to a wireless USB adapter; the switch *Phone starts by itself* takes the service away. Name, password and addresses stay in `settings.txt` on the unit and are not written to the log.
+
+## Wi-Fi with the head unit server
+The older way, for a phone and a car on one Wi-Fi network. It is tried by itself while no phone is there.
+
 Open Android Auto's settings, tap *Version* ten times and accept the developer mode. After that the menu at the top right has *Start head unit server*.
 
 If the phone takes the connection but does not answer, stop its head unit server in the same menu and start it again.
@@ -40,7 +77,7 @@ While Android Auto+ is open, the car's own Android Auto is kept off the phone. T
 **On an IHU 3.1 or 3.2** its auto-launch has to be off, because the unit closes this app when the car's own one comes to the screen.
 
 **On an IHU 3.0** the same holds for the package that everyone gets. There is a build for the 3.0 only (`python build.py car <XX> 3.0`, see `app-3.0.conf`), which
-comes with a small service (`service/service.c`) that the unit starts with the car, long before the tile is opened. It is a build of its own because a
+comes with a service (`service/service.c`; it also does [wireless without opening the app](#without-opening-the-app)) that the unit starts with the car, long before the tile is opened. It is a build of its own because a
 service that crashes would take the unit down at every start, and it has run in one car only. The car's
 own Android Auto begins when the USB driver tells it of a phone; the service hears that in its place, as the app does while it is open. So the car's own
 one never has the phone, and it asks for the screen only once it has one: its auto-launch can stay on. A phone that it got first, because it was plugged
@@ -48,7 +85,7 @@ in while the car started, is reset once, which to the car's own Android Auto is 
 Android Auto+; the app does not open by itself.
 
 Nothing of the car is changed and no program is ended. To have the car's own Android Auto back on a 3.0, set `from_car_start = 2`
-([settings from a stick](#settings-from-a-stick)) or uninstall the app. On a 3.2 that build's service does nothing.
+([settings from a stick](#settings-from-a-stick)) or uninstall the app. On a 3.2 that part of the service does nothing.
 
 **Seen in one car:** with auto-launch left on, a phone that was in before the service began was reset once and then came to this app, without a restart of the unit.
 If the car's own Android Auto comes to the screen all the same, turn its auto-launch off and send the [log](#logs) with `view-service.log`: it says what the service did.
@@ -120,11 +157,12 @@ phone the app cannot find on its own — not the network's gateway, not a usual 
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
 `pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1: the phone draws the next turn into the live map itself),
+`hotspot_name`, `hotspot_password`, `hotspot_address` (all of the line counts), `start_by_phone` 0/1, `hotspot_route` (0: not known; kept once a phone has come),
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs
 `\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. Nothing is written to a USB stick. The service writes a few lines per drive to
-`view-service.log` in the app's own folder. No names, numbers, titles, streets or addresses are in them.
+`view-service.log` in the app's own folder, and what it does for wireless to `air.log` beside `view.log`. No names, numbers, titles, streets or addresses are in them.
 
 For a connection that breaks off: `[link]` tells every five seconds how the cable is doing, and every second how a phone that has gone quiet looks to the car's driver; `[box]` lists the last 96
 transfers before the end (time, size and first bytes, which are encrypted); `[aa] at the end` says when each kind of message was last seen; `[car] processors busy` how busy the unit is.
@@ -134,7 +172,7 @@ Up to 0.1.3 this app was called AAProdigy, and its files and folders still are. 
 Windows CE 7 and Qt 5.1, so its protocol and pages are written anew here.
 
 ## Building and testing
-`python build.py car <XX>` makes `build/car/*.vbf`, `python build.py car <XX> 3.0` the 3.0 build in `build/car-3.0`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
+`python build.py car <XX>` makes `build/car/*.vbf`, `python build.py car <XX> 3.0` the 3.0 build in `build/car-3.0`, `python build.py car <XX> wireless` the one for [wireless without opening the app](#without-opening-the-app) in `build/car-wireless`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
 
 `core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c`, `graph30.c` (the 3.0's picture), `vdp.c` and `screen.c` the picture, `cluster.c` the map on the driver display, `sound.c` and `mic.c`
-the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/service.c` is the second program of the 3.0 build, there from the start of the car.
+the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/` is the second program of the 3.0 and the wireless build, there from the start of the car; `src/bt.c`, `hotspot.c` and `net.c` are in both programs.

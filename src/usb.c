@@ -20,6 +20,7 @@
  * The driver looks at the socket first (CheckSupportPort, a list in the registry), and says nothing of a phone in another one: no event, no answer. In a
  * car with two sockets Android Auto works in the one with the white frame only. Such a phone is "mute" here, and any other one goes before it. */
 #include "unit.h"
+#include "air.h"
 
 enum { REGISTER = 0x80002000u, RESULT = 0x80002008u, REGISTERED_COUNT = 0x80002010u, REGISTERED = 0x80002014u, WRITE_TIMEOUT = 0x80002018u, READ_TIMEOUT = 0x8000201Cu,
        READ_RETURN = 0x80002020u, CONNECTED = 0x80002024u, SOCKET = 0x00222004u, RESET_PORT = 0x00222008u, DEVICE_INFO = 0x0022200Cu, INFO_SIZE = 0x352 };
@@ -310,6 +311,7 @@ static void tally_tell(u32 ms)
 }
 
 /* ---- sending ---- */
+static volatile int cut;                               /* the writer was the first to see that the Wi-Fi connection has broken */
 static DWORD writer(void *unused)
 {
   static u8 b[AA_FRAME_OUT];
@@ -335,7 +337,7 @@ static DWORD writer(void *unused)
         if (put && put <= (DWORD)(n - at)) { at += (int)put; bad = 0; continue; }
         /* a phone whose Android Auto has not started yet does not take anything: give it time at the start, not later */
         if (++bad > 3 && GetTickCount() - since > (session_stage() <= AA_VERSION ? 20000u : 4000u)) { stuck = 1; session_drop("the phone takes no data"); break; }
-        if (by_air ? gone : !cable()) { session_drop(by_air ? "the Wi-Fi connection has broken" : "the phone was unplugged"); break; }
+        if (by_air ? gone : !cable()) { cut = by_air; session_drop(by_air ? "the Wi-Fi connection has broken" : "the phone was unplugged"); break; }
         if (!by_air) Sleep(50);
       }
     }
@@ -344,7 +346,11 @@ static DWORD writer(void *unused)
   return 0;
 }
 void usb_wake(void) { if (wake) SetEvent(wake); }
-void usb_retry(void) { again = 1; }
+void usb_retry(void) { again = 1; if (!session_live) bt_again(); }
+volatile unsigned usb_came;
+static volatile int resting;                           /* over Wi-Fi: not again until the user says so */
+
+void usb_fresh(void) { if (resting && !cable()) { resting = 0; LOG("[usb] a phone has come anew: how the last visit ended counts no more"); } }
 
 static int reconnect(void)
 {
@@ -370,6 +376,7 @@ static volatile int whose;
 static int burnt;
 static u32 took_at;
 int usb_phone(void) { return whose; }
+int usb_free(void) { return whose == PHONE_NONE && !session_live && !net_open() && !resting; }
 static HANDLE ours, burnt_event;                       /* what the service is told, and what it tells: a phone here is ours; a reset has gone wrong before */
 static void now_is(int w) { whose = w; if (ours) { if (w == PHONE_OURS) SetEvent(ours); else ResetEvent(ours); } }
 static void took(int on)
@@ -387,8 +394,8 @@ static void took(int on)
   FlushFileBuffers(h);
   CloseHandle(h);
 }
-void usb_end(void) { if (took_at) took(0); }           /* the app leaves in good order: nothing has gone wrong */
-static void took_check(void) { if (took_at && GetTickCount() - took_at > 60000) took(0); }
+void usb_end(void) { hotspot_end(); bt_end(0); if (took_at) took(0); }           /* the app leaves in good order: nothing has gone wrong */
+static void took_check(void) { if (took_at && (int)(GetTickCount() - took_at) > 60000) took(0); }
 static void took_before(void)
 {
   wchar_t w[320];
@@ -420,7 +427,7 @@ static int talk(void)                                  /* 1: the connection brok
 {
   static u8 b[65536];
   int broke = 0;
-  crossed = 0;
+  crossed = 0; cut = 0;
   DWORD ms = 100, one = 1, wms = 3000, got;
   u32 bytes = 0, told = 0, tick = GetTickCount(), quiet = tick, bad = 0, left = 0;
   int leaving = 0;
@@ -483,7 +490,7 @@ static int talk(void)                                  /* 1: the connection brok
   if (leaving) again = 1;                              /* the reader goes on without waiting for the button */
   for (int i = 0; i < 100 && writing; i++) Sleep(10);
   LOG("[link] the session is over, %u bytes were read", bytes);
-  return broke;
+  return broke || cut;
 }
 
 static DWORD reader(void *unused)
@@ -492,7 +499,7 @@ static DWORD reader(void *unused)
   static plugged now, before;
   char air[200];
   u32 air_at = 0;
-  int held = 0;                                         /* over Wi-Fi: not again by itself */
+  int kind = 0;
   int told = 0;                                         /* over Wi-Fi: how it ended is on the screen, until the next try */
   air[0] = 0;
   int tries = 0, failed = 0, away = 0;                 /* away: it was not there for a moment, after all tries */
@@ -567,18 +574,20 @@ static DWORD reader(void *unused)
       if (!same(&now, &before) && (now.there || looked - missed > 2500)) {     /* a device that is being reset is away for a moment */
         if (now.there) LOG("[usb] found: vendor %04x product %04x at DUM%d:, serial number %s", now.vendor, now.product, now.at, now.serial[0] ? "yes" : "none");
         else { LOG("[usb] taken out"); failed = 0; }
-        before = now; tries = 0; held = 0; since = GetTickCount();
+        before = now; tries = 0; resting = 0; since = GetTickCount();
       } else if (now.there) {
         before.at = now.at;
         if (away) { LOG("[usb] it was taken out and put in again, perhaps into the other socket"); tries = 0; since = GetTickCount(); }
       }
       away = !now.there && before.there && tries >= 2;
     }
-    if (again) { again = 0; held = 0; air_at = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
+    if (again) { again = 0; resting = 0; air_at = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
     /* no cable: a phone that waits on the Wi-Fi network? */
-    if (g_set.wireless && !held && (!before.there || tries >= 2) && GetTickCount() - air_at > 3000) {
+    int came = net_accept(bt_expects(), &kind);        /* one that has been told over Bluetooth to connect to us */
+    if (came) { bt_connected(kind); usb_came++; }
+    if (came || (g_set.wireless && !resting && !bt_expects() && (!before.there || tries >= 2) && GetTickCount() - air_at > 3000)) {
       told = 0;
-      if (net_find(air, sizeof air)) {
+      if (came || net_find(air, sizeof air)) {
         by_air = 1;
         ui_link(1, "Phone connected over Wi-Fi", "");
         int broke = talk();
@@ -586,18 +595,20 @@ static DWORD reader(void *unused)
         by_air = 0;
         int stage = session_stage();
         failed = stage == AA_FAILED ? failed + 1 : 0;
-        if (failed >= 2 || session_silent() || (stage == AA_ENDED && !broke)) { held = 1; failed = 0; LOG("[net] waiting for the button"); }
+        if (failed >= 2 || session_silent() || (stage == AA_ENDED && !broke && !again)) { resting = 1; failed = 0; LOG("[net] waiting for the button"); }
+        if (came) bt_over();
         air_at = GetTickCount();
         told = 1;
         continue;
       }
       air_at = GetTickCount();
     }
-    if (held) { Sleep(250); continue; }                /* what went wrong stays on the screen */
+    if (resting) { Sleep(250); continue; }                /* what went wrong stays on the screen */
     if (!before.there) {
       if (!listed) { listed = 1; list_devices(); }
       if (GetTickCount() - seen_list > 30000) { seen_list = GetTickCount(); registered(known, 20); }
-      if (!told) ui_link(0, "Connect your phone", g_set.wireless && air[0] ? air : aoa == INVALID_HANDLE_VALUE ? "The unit's USB driver for phones cannot be opened: only Wi-Fi is possible."
+      if (bt_tells(air, sizeof air)) { if (!told || bt_expects()) { told = 0; ui_link(0, "Connect your phone", air); } }
+      else if (!told) ui_link(0, "Connect your phone", g_set.wireless && air[0] ? air : aoa == INVALID_HANDLE_VALUE ? "The unit's USB driver for phones cannot be opened: only Wi-Fi is possible."
               : g_set.wireless ? "Plug it in and unlock it, or put the car on the phone's Wi-Fi hotspot." : "Plug it in with a USB cable and unlock it.");
     } else if (before.vendor == 0x05AC) ui_link(0, "This is an iPhone", "Android Auto needs an Android phone.");
     else if (!before.serial[0]) ui_link(0, "This device has no serial number", "The unit cannot ask it for Android Auto.");
@@ -618,6 +629,10 @@ void usb_start(void)
 {
   wake = CreateEventW(0, 0, 0, 0);
   lock_init(&box_lk);
+  net_start();
+  air_open();
+  bt_start();
+  hotspot_start();
   ui_link(0, "Starting", "");
   thread_start("usb reader", reader, 0, 256 * 1024, 240);
 }

@@ -96,6 +96,7 @@ static void to_disk(void)
   }
 }
 
+#ifndef IN_SERVICE                                     /* the stick is the app's */
 /* what the user may put on the stick for us, in the folder AAProdigy: settings.txt, and the certificate with its key */
 static int fetch(const wchar_t *stick, const wchar_t *name, const wchar_t *as)
 {
@@ -144,6 +145,8 @@ static void sticks(void)                               /* read only: nothing of 
   before = any;
 }
 
+#endif
+
 /* the first pictures as they came, for looking at them on a PC */
 static HANDLE sample = INVALID_HANDLE_VALUE;
 static u32 sampled;
@@ -165,7 +168,9 @@ static LONG on_crash(void **info)
   static char t[900];
   const DWORD *r = info[0], *c = info[1];              /* EXCEPTION_RECORD; CONTEXT: flags, r0 to r12, sp, lr, pc, psr */
   DWORD put;
+#ifndef IN_SERVICE
   plane_crash();                                       /* the driver display first: it may be reading memory of ours */
+#endif
   if (count++ > 5 || out == INVALID_HANDLE_VALUE) return 0;
   int n = fmt(t, sizeof t, "\r\nERROR [crash] code %x at %x, address %x %x\r\n", r[0], r[3], r[4] ? r[5] : 0, r[4] > 1 ? r[6] : 0);
   for (int i = 1; i <= 17; i++) n += fmt(t + n, (int)sizeof t - n, "%s=%x ", i == 14 ? "sp" : i == 15 ? "lr" : i == 16 ? "pc" : i == 17 ? "psr" : i > 10 ? "r1+" : "r", c[i]);
@@ -184,7 +189,11 @@ static DWORD log_thread(void *unused)
   touch_stack(6);
   for (u32 looked = GetTickCount() - 3000; ; ) {
     to_disk();
+#ifndef IN_SERVICE
     if (GetTickCount() - looked >= 5000) { looked = GetTickCount(); sticks(); }
+#else
+    (void)looked;
+#endif
     WaitForSingleObject(wake, 200);
   }
   return 0;

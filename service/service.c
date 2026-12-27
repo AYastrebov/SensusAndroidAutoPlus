@@ -9,6 +9,8 @@
  * to the car's app that is a phone being unplugged. A small file is written before that and taken away a minute later; found at the next start,
  * it is not done again (take_over = 2 dares it).
  *
+ * Beside that it has the Bluetooth part of wireless, on threads of its own: service/air.c.
+ *
  * Nothing of the phone is read here. It waits as an accessory until the app is opened; the event "AAProdigy_held" tells the app that the
  * car's app has not had it, so it needs no reset. While the app runs ("AAProdigy_view" exists) this program only waits.
  *
@@ -176,8 +178,12 @@ static int qt_load(void)
   return dll != 0;
 }
 
+int air_start(const wchar_t *app, const wchar_t *data);
+void air_end(void);      /* air.c */
+
 int ihu_main(void)
 {
+  static wchar_t app_folder[260];
   static u32 app[16] __attribute__((aligned(8)));
   static char *argv[18], text[1024];
   static wchar_t me[260];
@@ -194,6 +200,7 @@ int ihu_main(void)
     text[o++] = 0;
   }
   while (n > 0 && me[n - 1] != L'\\') n--;             /* ...\app\ */
+  for (int i = 0; i < n; i++) app_folder[i] = me[i];
   if (n > 0) n--;
   while (n > 0 && me[n - 1] != L'\\') n--;
   me[n] = 0;
@@ -214,7 +221,10 @@ int ihu_main(void)
   HANDLE th = ihu_thread(0x10000, keeper, 0, 0x10000 /* STACK_SIZE_PARAM_IS_A_RESERVATION */, &id);
   int (*urgent)(HANDLE, int) = GetProcAddressW(LoadLibraryW(L"coredll.dll"), L"CeSetThreadPriority");
   if (th && urgent) urgent(th, 100);                   /* as the app's listener: before the car's own */
+  int air = air_start(app_folder, data);               /* wireless: the phone starts it by itself */
+  say(air > 0 ? "wireless: begun, see air.log" : air ? "wireless: not begun, as no mark can be written" : "wireless: the last start ended early, so this one goes without wireless and the next one tries again");
   int r = qt.exec();
+  air_end();
   if (reset_at) mark(0);                               /* in good order */
   say("asked to leave: %d", r);
   return r;
